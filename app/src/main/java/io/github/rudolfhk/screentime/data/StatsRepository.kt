@@ -1,6 +1,8 @@
 package io.github.rudolfhk.screentime.data
 
 import io.github.rudolfhk.screentime.core.AppSession
+import io.github.rudolfhk.screentime.core.LogSession
+import io.github.rudolfhk.screentime.core.SessionLog
 import io.github.rudolfhk.screentime.core.DataGap
 import io.github.rudolfhk.screentime.core.NotificationEvent
 import io.github.rudolfhk.screentime.core.PeriodSelection
@@ -41,6 +43,8 @@ data class StatsBundle(
     val log: List<TrackingLogEntity> = emptyList(),
     /** Time per app in the previous period, for per-app change badges. */
     val previousApps: Map<String, Long> = emptyMap(),
+    /** Every screen session with its apps – only filled for single-day ranges. */
+    val sessionLog: List<LogSession> = emptyList(),
     /** Screen sessions (start, end, unlocked) – only filled for single-day ranges. */
     val timeline: List<Triple<Long, Long, Boolean>> = emptyList(),
 )
@@ -96,6 +100,7 @@ class StatsRepository(private val db: AppDatabase, private val settingsStore: Se
                         apps = apps,
                         settings = cfg.settings,
                         firstTrackedAt = cfg.firstTrackedAt,
+                        sessionLog = if (selection.kind == RangeKind.DAY) SessionLog.build(input, range, cfg.excluded) else emptyList(),
                         timeline = if (selection.kind == RangeKind.DAY) {
                             input.screenSessions
                                 .filter { it.end > range.start && it.start < range.end }
@@ -112,8 +117,9 @@ class StatsRepository(private val db: AppDatabase, private val settingsStore: Se
             dao.appSessions(from, to),
             dao.unlocks(from, to),
             dao.notifications(from, to),
-        ) { screens, apps, unlocks, notifications ->
-            Quad(screens, apps, unlocks, notifications)
+            dao.serviceSessions(from, to),
+        ) { screens, apps, unlocks, notifications, services ->
+            Raw(screens, apps, unlocks, notifications, services)
         }
         return combine(sessions, dao.trackingPeriods(), dao.gaps(), dao.apps()) { q, periods, gaps, apps ->
             val appMap = apps.associateBy { it.packageName }
@@ -125,6 +131,7 @@ class StatsRepository(private val db: AppDatabase, private val settingsStore: Se
                 trackingPeriods = periods.map { TrackingPeriod(it.start, it.end, it.backfilled) },
                 gaps = gaps.map { DataGap(it.start, it.end) },
                 categories = apps.associate { it.packageName to it.category },
+                serviceSessions = q.e.map { AppSession(it.packageName, it.start, it.end) },
             ) to appMap
         }
     }
@@ -159,5 +166,5 @@ class StatsRepository(private val db: AppDatabase, private val settingsStore: Se
         private const val LOG_SYNC_WINDOW_MS = 30 * 86_400_000L
     }
 
-    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+    private data class Raw<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
 }

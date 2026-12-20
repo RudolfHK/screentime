@@ -14,6 +14,8 @@ data class StatsInput(
     val trackingPeriods: List<TrackingPeriod>,
     val gaps: List<DataGap>,
     val categories: Map<String, Int> = emptyMap(),
+    /** Foreground-service (background activity) sessions. */
+    val serviceSessions: List<ServiceSession> = emptyList(),
 )
 
 data class StatsQuery(
@@ -63,6 +65,10 @@ data class AppUsage(
     val firstUsed: Long? = null,
     /** Number of calendar days in the range on which the app was used. */
     val activeDays: Int = 0,
+    /** How often this was the first app opened after an unlock. */
+    val firstAfterUnlock: Int = 0,
+    /** Foreground-service time in the range (music, navigation, …). */
+    val backgroundTime: Long = 0,
 ) {
     val peakHour: Int? get() = hourly.indices.maxByOrNull { hourly[it] }?.takeIf { hourly[it] > 0 }
 }
@@ -120,7 +126,27 @@ data class Stats(
     val filtered: Boolean,
     val insights: Insights = Insights(),
     val notifications: NotificationStats = NotificationStats(),
+    val unlockBehaviour: UnlockBehaviour = UnlockBehaviour(),
+    /** Background activity per app, most first. */
+    val background: List<BackgroundUsage> = emptyList(),
 )
+
+/** What happens after an unlock: which app comes first and which apps follow. */
+data class UnlockBehaviour(
+    /** Unlocked sessions that started in the range. */
+    val sessions: Int = 0,
+    /** Sessions in which no (non-excluded) app was opened: home screen, notifications, a glance. */
+    val withoutApp: Int = 0,
+    /** (package, how often it was the first app), most first. */
+    val firstApps: List<Pair<String, Int>> = emptyList(),
+    /** Most common sequences of the first (up to three) different apps, with counts. */
+    val chains: List<Pair<List<String>, Int>> = emptyList(),
+    val avgAppsPerSession: Double = 0.0,
+    /** Median time from unlock to the first app. */
+    val medianTimeToFirstApp: Long = 0,
+)
+
+data class BackgroundUsage(val packageName: String, val total: Long, val sessions: Int, val longest: Long)
 
 /** Notification analysis. Includes apps that posted notifications but were never opened. */
 data class NotificationStats(
@@ -271,6 +297,18 @@ object StatsCalculator {
 
         // Per-app ranking.
         val notifByPkg = input.notifications.filter { it.timestamp in r }.groupingBy { it.packageName }.eachCount()
+        val behaviour = unlockBehaviour(unlockedSessions.filter { it.unlockAt!! in r }, input.appSessions, q, filtered)
+        val firstCounts = behaviour.firstApps.toMap()
+        val background = input.serviceSessions
+            .filter { appIncluded(it.packageName, q, input.categories) && it.end > r.start && it.start < r.end }
+            .groupBy { it.packageName }
+            .map { (pkg, l) ->
+                val times = l.map { overlap(it.start, it.end, r.start, r.end) }
+                BackgroundUsage(pkg, times.sum(), l.size, times.max())
+            }
+            .filter { it.total > 0 }
+            .sortedByDescending { it.total }
+        val backgroundByPkg = background.associate { it.packageName to it.total }
         val apps = includedApps.groupBy { it.packageName }.map { (pkg, list) ->
             val total = list.sumOf { overlap(it.start, it.end, r.start, r.end) }
             val launches = list.count { it.start in r }
@@ -300,6 +338,8 @@ object StatsCalculator {
                 medianSession = median(lengths),
                 firstUsed = list.minOf { maxOf(it.start, r.start) },
                 activeDays = activeDays.size,
+                firstAfterUnlock = firstCounts[pkg] ?: 0,
+                backgroundTime = backgroundByPkg[pkg] ?: 0,
             )
         }.filter { it.total > 0 }.sortedByDescending { it.total }
 
@@ -361,8 +401,59 @@ object StatsCalculator {
             daysOverGoal = daysOverGoal,
             coverage = coverage(input.trackingPeriods, input.gaps, r, q.now),
             notifications = notificationStats(includedNotifications, includedApps, notifHourly, days.size),
+            unlockBehaviour = behaviour,
+            background = background,
             filtered = filtered,
             insights = insights,
+        )
+    }
+
+    /**
+     * For each unlocked session: the apps opened in it, in order. Excluded apps (launcher, keyboard,
+     * …) are skipped so the "first app" is the first real one. With a package filter, only sessions
+     * whose first app is a filtered one count towards [UnlockBehaviour.firstApps].
+     */
+    private fun unlockBehaviour(sessions: List<ScreenSession>, allApps: List<AppSession>, q: StatsQuery, filtered: Boolean): UnlockBehaviour {
+        if (sessions.isEmpty()) return UnlockBehaviour()
+        val apps = allApps.filter { it.packageName !in q.excluded }.sortedBy { it.start }
+        val starts = apps.map { it.start }.toLongArray()
+        val firsts = HashMap<String, Int>()
+        val chains = HashMap<List<String>, Int>()
+        val delays = ArrayList<Long>()
+        var withoutApp = 0
+        var appCount = 0
+        for (s in sessions) {
+            val from = s.unlockAt!! - 1_000 // an app resumed together with the unlock still counts
+            var i = starts.binarySearch(from).let { if (it >= 0) it else -it - 1 }
+            val seq = ArrayList<String>()
+            var distinct = 0
+            while (i < apps.size && apps[i].start < s.end) {
+                val pkg = apps[i].packageName
+                if (seq.isEmpty()) delays += (apps[i].start - s.unlockAt).coerceAtLeast(0)
+                if (pkg !in seq) {
+                    distinct++
+                    if (seq.size < 3) seq += pkg
+                }
+                i++
+            }
+            appCount += distinct
+            if (seq.isEmpty()) {
+                withoutApp++
+                continue
+            }
+            firsts.merge(seq.first(), 1, Int::plus)
+            if (seq.size >= 2) chains.merge(seq, 1, Int::plus)
+        }
+        val firstApps = firsts.entries
+            .filter { !filtered || q.packages == null || it.key in q.packages }
+            .sortedByDescending { it.value }.map { it.key to it.value }
+        return UnlockBehaviour(
+            sessions = sessions.size,
+            withoutApp = withoutApp,
+            firstApps = firstApps,
+            chains = chains.entries.sortedByDescending { it.value }.take(8).map { it.key to it.value },
+            avgAppsPerSession = appCount.toDouble() / sessions.size,
+            medianTimeToFirstApp = median(delays.sorted()),
         )
     }
 
@@ -436,6 +527,7 @@ object StatsCalculator {
         )
     }
 
+    /** Per-day figures in one pass over the data (O(sessions + days), not O(sessions × days)). */
     private fun dayHabits(
         input: StatsInput,
         unlocked: List<ScreenSession>,
@@ -446,32 +538,53 @@ object StatsCalculator {
         val zone = q.zone
         val firstDay = TimeRanges.localDate(q.range.start, zone)
         val lastDay = TimeRanges.localDate(minOf(q.range.end, maxOf(q.now, q.range.start + 1)) - 1, zone)
-        val out = ArrayList<DayHabit>()
-        var d = firstDay
-        while (!d.isAfter(lastDay)) {
-            val dr = TimeRanges.dayRange(d, zone)
-            val time = if (filtered) apps.sumOf { overlap(it.start, it.end, dr.start, dr.end) }
-            else unlocked.sumOf { overlap(it.unlockAt!!, it.end, dr.start, dr.end) }
-            val starting = unlocked.filter { it.unlockAt!! in dr }
-            val dayApps = apps.filter { it.end > dr.start && it.start < dr.end }
-            val perApp = dayApps.groupBy { it.packageName }
-                .mapValues { (_, l) -> l.sumOf { overlap(it.start, it.end, dr.start, dr.end) } }
-            val appStarts = dayApps.filter { it.start in dr }
-            out += DayHabit(
-                date = d,
-                screenTime = time,
-                unlocks = input.unlocks.count { it in dr },
-                firstUseMinute = if (filtered) appStarts.minOfOrNull { it.start }?.let { minuteOfDay(it, dr.start) }
-                else starting.minOfOrNull { it.unlockAt!! }?.let { minuteOfDay(it, dr.start) },
-                lastUseMinute = if (filtered) appStarts.maxOfOrNull { it.end }?.let { minuteOfDay(it, dr.start) }
-                else starting.maxOfOrNull { it.end }?.let { minuteOfDay(it, dr.start) },
-                appTime = perApp.values.sum(),
-                launches = appStarts.size,
-                topApps = perApp.entries.sortedByDescending { it.value }.take(3).map { it.key to it.value },
-            )
-            d = d.plusDays(1)
+        if (lastDay.isBefore(firstDay)) return emptyList()
+        val bounds = TimeRanges.boundaries(
+            TimeRange(TimeRanges.startOfDay(firstDay, zone), TimeRanges.startOfDay(lastDay.plusDays(1), zone)),
+            Granularity.DAY, zone,
+        )
+        val n = bounds.size - 1
+        val time = LongArray(n)
+        val unlocks = IntArray(n)
+        val launches = IntArray(n)
+        val first = LongArray(n) { Long.MAX_VALUE }
+        val last = LongArray(n) { Long.MIN_VALUE }
+        val perApp = Array(n) { HashMap<String, Long>() }
+
+        if (filtered) apps.forEach { distribute(it.start, it.end, bounds, time) }
+        else unlocked.forEach { distribute(it.unlockAt!!, it.end, bounds, time) }
+        input.unlocks.forEach { u -> bucketOf(u, bounds).takeIf { it >= 0 }?.let { unlocks[it]++ } }
+
+        fun mark(i: Int, s: Long, e: Long) {
+            if (i < 0) return
+            first[i] = minOf(first[i], s)
+            last[i] = maxOf(last[i], e)
         }
-        return out
+        if (filtered) apps.forEach { mark(bucketOf(it.start, bounds), it.start, it.end) }
+        else unlocked.forEach { mark(bucketOf(it.unlockAt!!, bounds), it.unlockAt, it.end) }
+
+        for (a in apps) {
+            bucketOf(a.start, bounds).takeIf { it >= 0 }?.let { launches[it]++ }
+            var i = bucketOf(maxOf(a.start, bounds.first()), bounds)
+            while (i in 0 until n && bounds[i] < a.end) {
+                val o = overlap(a.start, a.end, bounds[i], bounds[i + 1])
+                if (o > 0) perApp[i].merge(a.packageName, o, Long::plus)
+                i++
+            }
+        }
+
+        return (0 until n).map { i ->
+            DayHabit(
+                date = TimeRanges.localDate(bounds[i], zone),
+                screenTime = time[i],
+                unlocks = unlocks[i],
+                firstUseMinute = first[i].takeIf { it != Long.MAX_VALUE }?.let { minuteOfDay(it, bounds[i]) },
+                lastUseMinute = last[i].takeIf { it != Long.MIN_VALUE }?.let { minuteOfDay(it, bounds[i]) },
+                appTime = perApp[i].values.sum(),
+                launches = launches[i],
+                topApps = perApp[i].entries.sortedByDescending { it.value }.take(3).map { it.key to it.value },
+            )
+        }
     }
 
     private fun minuteOfDay(ts: Long, dayStart: Long) = ((ts - dayStart) / 60_000L).toInt()

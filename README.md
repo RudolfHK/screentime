@@ -10,6 +10,9 @@ An Android app that records detailed screen time data that built-in tools summar
   - *Apps*: category mix, stacked "app usage over time" chart (tap a bar for the per-app split of that hour/day/week), and every app with its own mini-dashboard: time, change, share, trend sparkline, opens, average session, peak hour, active days and notifications; sortable by time, opens, notifications or change
   - *Patterns*: hour-of-day profile, notifications (per day, by hour, by app – including apps never opened –, share that led to opening the app), weekday × hour heatmap, weekday averages (weekdays vs. weekend), habits (first/last use, night use, median gap, longest phone-free stretch), session lengths, and goal streaks
   - *Days*: busiest/quietest day highlights and a daily log (time, unlocks, first and last use, top three apps of each day)
+- **Session log** (Tracker → Timeline → *Session log*, or tap a day in *Days*): every screen session of a day with exact timestamps – screen on/off, unlocked or just a glance, unlock delay, notifications received, time since the previous session, and each app opened with its start time and duration.
+- **After unlocking** (*Patterns*): which app you open first after unlocking, the most common app sequences (e.g. WhatsApp → Instagram), how often you unlock without opening any app, apps per unlock and time to the first app.
+- **Background activity** (*Apps*, and per app): time apps run in the background with a foreground service (music, navigation, calls, sync), shown separately from screen time (Android 10+).
 - **App detail** (tap any app): the same analysis for one app over any day/week/month/all-time/custom range – summary with changes, usage profile (active days, per active day, median and longest session, peak hour, opens per day, notifications per open, first and last use), time/opens trend, period comparison, hour-of-day profile, weekday × hour heatmap, weekday averages, session lengths and a daily log.
 - **Settings**:
   - sync interval and daily goal
@@ -32,9 +35,15 @@ Rendered from sample data by the screenshot tests (`./gradlew :app:testDebugUnit
 | --- | --- | --- |
 | ![Apps](docs/screenshots/04_stats_apps.png) | ![App detail](docs/screenshots/07_app_detail.png) | ![Days](docs/screenshots/06_stats_days.png) |
 
+| Session log | Settings | |
+| --- | --- | --- |
+| ![Session log](docs/screenshots/09_session_log.png) | ![Settings](docs/screenshots/08_settings.png) | |
+
 ## How it works (battery)
 
 Android already records the events needed in its usage log (`UsageStatsManager`): screen on/off, keyguard hidden (unlock), activity resumed/paused, shutdown/startup. The app does **not** run a background service. A periodic WorkManager job (default every 30 minutes, and whenever the app opens) reads only the new events and stores derived sessions in Room. Each run takes milliseconds.
+
+Several apps can be on screen at once (split screen, picture-in-picture): each visible app is counted, so the sum of app times can exceed screen time. On Android 10+ the app uses activity-stopped events to keep counting a paused but still visible app (e.g. a video in PiP).
 
 Open sessions are stored provisionally. The next sync re-reads from their start and replaces them (natural primary keys), so re-syncs and imports are idempotent. If the app falls behind the system's retention window, the gap is recorded and shown under "Data quality".
 

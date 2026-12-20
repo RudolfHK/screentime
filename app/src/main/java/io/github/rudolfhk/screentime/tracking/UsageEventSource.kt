@@ -22,7 +22,13 @@ class UsageEventSource(context: Context) : EventSource {
         while (events.hasNextEvent()) {
             if (!events.getNextEvent(e)) break
             val type = map(e.eventType) ?: continue
-            out += RawEvent(type, e.timeStamp, if (type == EventType.APP_RESUMED || type == EventType.APP_PAUSED) e.packageName else null)
+            val withPackage = type in PACKAGE_EVENTS
+            out += RawEvent(
+                type = type,
+                timestamp = e.timeStamp,
+                packageName = if (withPackage) e.packageName else null,
+                className = if (withPackage) e.className else null,
+            )
         }
         return out
     }
@@ -35,6 +41,9 @@ class UsageEventSource(context: Context) : EventSource {
         KEYGUARD_HIDDEN -> EventType.UNLOCK
         DEVICE_SHUTDOWN -> EventType.SHUTDOWN
         DEVICE_STARTUP -> EventType.STARTUP
+        ACTIVITY_STOPPED -> EventType.APP_STOPPED
+        FOREGROUND_SERVICE_START -> EventType.SERVICE_START
+        FOREGROUND_SERVICE_STOP -> EventType.SERVICE_STOP
         else -> null
     }
 
@@ -47,5 +56,13 @@ class UsageEventSource(context: Context) : EventSource {
         const val KEYGUARD_HIDDEN = 18
         const val DEVICE_SHUTDOWN = 26
         const val DEVICE_STARTUP = 27
+        const val ACTIVITY_STOPPED = 23 // API 29+
+        const val FOREGROUND_SERVICE_START = 19 // API 29+
+        const val FOREGROUND_SERVICE_STOP = 20 // API 29+
+
+        val PACKAGE_EVENTS = setOf(
+            EventType.APP_RESUMED, EventType.APP_PAUSED, EventType.APP_STOPPED,
+            EventType.SERVICE_START, EventType.SERVICE_STOP,
+        )
     }
 }

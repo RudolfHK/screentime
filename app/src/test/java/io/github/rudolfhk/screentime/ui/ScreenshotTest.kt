@@ -11,6 +11,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.rudolfhk.screentime.core.PeriodSelection
 import io.github.rudolfhk.screentime.core.RangeKind
 import io.github.rudolfhk.screentime.ui.appdetail.AppDetailContent
+import io.github.rudolfhk.screentime.ui.sessions.SessionLogContent
 import io.github.rudolfhk.screentime.ui.settings.SettingsActions
 import io.github.rudolfhk.screentime.ui.settings.SettingsContent
 import io.github.rudolfhk.screentime.ui.stats.StatsContent
@@ -90,6 +91,11 @@ class ScreenshotTest {
     @Test fun appDetail() = shot("07_app_detail") {
         val pkg = "com.instagram.android"
         AppDetailContent(pkg, week, SampleData.bundle(week, setOf(pkg)), onSelect = {}, onBack = {})
+    }
+
+    @Test fun sessionLog() = shot("09_session_log") {
+        val day = SampleData.today.minusDays(1)
+        SessionLogContent(day, SampleData.bundle(PeriodSelection(RangeKind.DAY, day)), onDay = {}, onBack = {}, onOpenApp = {})
     }
 
     @Test fun settings() = shot("08_settings") {

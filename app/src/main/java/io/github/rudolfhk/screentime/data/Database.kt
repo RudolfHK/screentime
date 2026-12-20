@@ -44,6 +44,18 @@ data class AppSessionEntity(
     @ColumnInfo(name = "end_ts") val end: Long,
 )
 
+/** Foreground-service time (background activity: music, navigation, …). */
+@Entity(
+    tableName = "service_sessions",
+    primaryKeys = ["pkg", "start_ts"],
+    indices = [Index("start_ts"), Index("end_ts")],
+)
+data class ServiceSessionEntity(
+    @ColumnInfo(name = "pkg") val packageName: String,
+    @ColumnInfo(name = "start_ts") val start: Long,
+    @ColumnInfo(name = "end_ts") val end: Long,
+)
+
 @Entity(tableName = "notifications", primaryKeys = ["pkg", "ts"], indices = [Index("ts")])
 data class NotificationEntity(
     @ColumnInfo(name = "pkg") val packageName: String,
@@ -119,6 +131,19 @@ interface UsageDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertUnlocks(rows: List<UnlockEntity>)
+
+    @Upsert
+    suspend fun upsertServiceSessions(rows: List<ServiceSessionEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun importServiceSessions(rows: List<ServiceSessionEntity>): List<Long>
+
+    @Query("SELECT pkg, start_ts, end_ts FROM service_sessions WHERE end_ts > :from AND start_ts < :to ORDER BY start_ts")
+    fun serviceSessions(from: Long, to: Long): Flow<List<AppSessionRow>>
+
+    @Query("SELECT * FROM service_sessions ORDER BY start_ts") suspend fun allServiceSessions(): List<ServiceSessionEntity>
+    @Query("DELETE FROM service_sessions WHERE end_ts < :before") suspend fun pruneServices(before: Long)
+    @Query("DELETE FROM service_sessions") suspend fun clearServices()
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertNotification(row: NotificationEntity)
@@ -236,7 +261,7 @@ interface UsageDao {
     @Transaction
     suspend fun prune(before: Long) {
         pruneScreen(before); pruneApps(before); pruneUnlocks(before)
-        pruneNotifications(before); pruneGaps(before); prunePeriods(before); clampPeriods(before)
+        pruneNotifications(before); pruneGaps(before); prunePeriods(before); clampPeriods(before); pruneServices(before)
     }
 
     @Query("DELETE FROM screen_sessions") suspend fun clearScreen()
@@ -249,7 +274,7 @@ interface UsageDao {
 
     @Transaction
     suspend fun clearAll() {
-        clearScreen(); clearApps(); clearUnlocks(); clearNotifications(); clearPeriods(); clearGaps(); clearLog()
+        clearScreen(); clearApps(); clearUnlocks(); clearNotifications(); clearPeriods(); clearGaps(); clearLog(); clearServices()
     }
 }
 
@@ -257,10 +282,11 @@ interface UsageDao {
     entities = [
         ScreenSessionEntity::class, UnlockEntity::class, AppSessionEntity::class, NotificationEntity::class,
         AppInfoEntity::class, TrackingPeriodEntity::class, DataGapEntity::class, TrackingLogEntity::class,
+        ServiceSessionEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun usageDao(): UsageDao

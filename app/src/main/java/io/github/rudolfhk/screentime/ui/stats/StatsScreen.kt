@@ -118,7 +118,7 @@ class StatsViewModel(c: AppContainer) : ViewModel() {
 }
 
 @Composable
-fun StatsScreen(onOpenApp: (String, PeriodSelection) -> Unit) {
+fun StatsScreen(onOpenApp: (String, PeriodSelection) -> Unit, onOpenDay: (LocalDate) -> Unit) {
     val context = LocalContext.current
     val vm: StatsViewModel = viewModel { StatsViewModel(context.container) }
     val filter by vm.filter.collectAsStateWithLifecycle()
@@ -133,6 +133,7 @@ fun StatsScreen(onOpenApp: (String, PeriodSelection) -> Unit) {
         onSetPackages = vm::setPackages,
         onSetCategory = vm::setCategory,
         onOpenApp = { onOpenApp(it, filter.selection) },
+        onOpenDay = onOpenDay,
     )
 }
 
@@ -146,6 +147,7 @@ fun StatsContent(
     onSetCategory: (Int?) -> Unit,
     onOpenApp: (String) -> Unit,
     initialSection: StatsSection = StatsSection.OVERVIEW,
+    onOpenDay: (LocalDate) -> Unit = {},
 ) {
     var section by rememberSaveable { mutableStateOf(initialSection) }
     var showAppPicker by remember { mutableStateOf(false) }
@@ -185,8 +187,10 @@ fun StatsContent(
                             if (filter.category == null) CategoryPanel(st, onSelectCategory = onSetCategory)
                             AppTimelinePanel(st, b.apps)
                             AppRankingPanel(st, b.apps, b.previousApps, onOpenApp)
+                            BackgroundPanel(st, b.apps, onOpenApp)
                         }
                         StatsSection.PATTERNS -> {
+                            UnlockBehaviourPanel(st, b.apps, onOpenApp)
                             HourlyPanel(st)
                             HeatmapPanel(st)
                             NotificationsPanel(st, b.apps, b.settings.countNotifications)
@@ -197,7 +201,7 @@ fun StatsContent(
                         }
                         StatsSection.DAYS -> {
                             HighlightsPanel(st)
-                            DailyLogPanel(st, goal, b.apps)
+                            DailyLogPanel(st, goal, b.apps, onOpenDay = onOpenDay)
                         }
                     }
                 }

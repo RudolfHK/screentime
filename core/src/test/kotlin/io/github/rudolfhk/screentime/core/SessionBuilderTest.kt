@@ -155,4 +155,88 @@ class SessionBuilderTest {
         )
         assertEquals(300L, r.screenSessions.single().unlockAt)
     }
+
+    private fun act(type: EventType, ts: Long, pkg: String, cls: String) = RawEvent(type, ts, pkg, cls)
+
+    @Test
+    fun `split screen counts both apps`() {
+        // Android 10+ multi-resume: both apps stay resumed side by side.
+        val r = SessionBuilder.build(
+            listOf(
+                ev(SCREEN_ON, 0), ev(UNLOCK, 10),
+                act(APP_RESUMED, 100, "video", "Player"),
+                act(APP_RESUMED, 200, "chat", "Main"),
+                act(APP_PAUSED, 1000, "chat", "Main"), act(EventType.APP_STOPPED, 1100, "chat", "Main"),
+                ev(SCREEN_OFF, 2000),
+            ),
+            0, 3000,
+        )
+        assertEquals(listOf(AppSession("video", 100, 2000), AppSession("chat", 200, 1000)), r.appSessions)
+    }
+
+    @Test
+    fun `picture in picture keeps counting until stopped`() {
+        val r = SessionBuilder.build(
+            listOf(
+                ev(SCREEN_ON, 0), ev(UNLOCK, 10),
+                act(APP_RESUMED, 100, "video", "Player"),
+                act(APP_PAUSED, 500, "video", "Player"),          // enters PiP
+                act(APP_RESUMED, 600, "launcher", "Home"),
+                act(APP_PAUSED, 700, "launcher", "Home"),
+                act(APP_RESUMED, 800, "maps", "Map"),
+                act(EventType.APP_STOPPED, 900, "launcher", "Home"),
+                act(EventType.APP_STOPPED, 60_000, "video", "Player"), // PiP closed a minute later
+                ev(SCREEN_OFF, 90_000),
+            ),
+            0, 100_000,
+        )
+        assertEquals(
+            listOf(AppSession("video", 100, 60_000), AppSession("launcher", 600, 700), AppSession("maps", 800, 90_000)),
+            r.appSessions,
+        )
+    }
+
+    @Test
+    fun `switching activities inside one app with stop events stays one session`() {
+        val r = SessionBuilder.build(
+            listOf(
+                ev(SCREEN_ON, 0), ev(UNLOCK, 10),
+                act(APP_RESUMED, 100, "a", "List"),
+                act(APP_PAUSED, 500, "a", "List"),
+                act(APP_RESUMED, 520, "a", "Detail"),
+                act(EventType.APP_STOPPED, 900, "a", "List"),
+                act(APP_PAUSED, 2000, "a", "Detail"), act(EventType.APP_STOPPED, 2300, "a", "Detail"),
+                ev(SCREEN_OFF, 3000),
+            ),
+            0, 4000,
+        )
+        assertEquals(listOf(AppSession("a", 100, 2000)), r.appSessions)
+    }
+
+    @Test
+    fun `background services are tracked across syncs`() {
+        val e1 = listOf(
+            RawEvent(EventType.SERVICE_START, 100, "music", "Playback"),
+            RawEvent(EventType.SERVICE_START, 150, "nav", "Guidance"),
+            RawEvent(EventType.SERVICE_STOP, 400, "nav", "Guidance"),
+        )
+        val first = ServiceTracker.apply(emptyList(), e1, cursor = 0, until = 1000, clipFrom = 0)
+        assertEquals(listOf(AppSession("nav", 150, 400), AppSession("music", 100, 1000)), first.sessions)
+        assertEquals(listOf(ServiceTracker.Open("music", 100, setOf("Playback"))), first.open)
+
+        // Next sync: the log is re-read from earlier, but only events after the cursor apply.
+        val e2 = e1 + RawEvent(EventType.SERVICE_STOP, 1500, "music", "Playback")
+        val second = ServiceTracker.apply(first.open, e2, cursor = 1000, until = 2000, clipFrom = 0)
+        assertEquals(listOf(AppSession("music", 100, 1500)), second.sessions)
+        assertEquals(emptyList<ServiceTracker.Open>(), second.open)
+    }
+
+    @Test
+    fun `service events do not affect screen sessions`() {
+        val r = SessionBuilder.build(
+            listOf(ev(SCREEN_ON, 0), ev(UNLOCK, 5), ev(SCREEN_OFF, 100), RawEvent(EventType.SERVICE_START, 200, "music", "P")),
+            0, 1000,
+        )
+        assertEquals(listOf(ScreenSession(0, 100, 5)), r.screenSessions)
+    }
 }

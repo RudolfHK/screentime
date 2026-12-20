@@ -58,6 +58,7 @@ class BackupManager(
             unlocks = dao.allUnlocks(),
             appSessions = dao.allAppSessions().map { BackupAppSession(it.packageName, it.start, it.end) },
             notifications = dao.allNotifications().map { BackupNotification(it.packageName, it.ts) },
+            serviceSessions = dao.allServiceSessions().map { BackupAppSession(it.packageName, it.start, it.end) },
             apps = dao.allApps().map { BackupApp(it.packageName, it.label, it.category) },
             settings = BackupSettings(s.dailyGoalMinutes, s.excludedPackages.sorted()),
         )
@@ -76,6 +77,7 @@ class BackupManager(
         val appSessions = dao.allAppSessions()
         val unlocks = dao.allUnlocks()
         val notifications = dao.allNotifications()
+        val services = dao.allServiceSessions()
 
         val out = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("Cannot open file")
         ZipOutputStream(out.buffered()).use { zip ->
@@ -120,7 +122,13 @@ class BackupManager(
                     sb.append(Csv.row(it.packageName, apps[it.packageName]?.label, t(it.start), t(it.end), (it.end - it.start) / 1000))
                 }
             }
-            entry("unlocks.csv") { sb ->
+            entry("background_sessions.csv") { sb ->
+                sb.append(Csv.row("package", "label", "start", "end", "duration_s"))
+                services.forEach {
+                    sb.append(Csv.row(it.packageName, apps[it.packageName]?.label, t(it.start), t(it.end), (it.end - it.start) / 1000))
+                }
+            }
+                        entry("unlocks.csv") { sb ->
                 sb.append(Csv.row("unlocked_at"))
                 unlocks.forEach { sb.append(Csv.row(t(it))) }
             }
@@ -148,6 +156,7 @@ class BackupManager(
                     b.trackingPeriods.map { TrackingPeriodEntity(it.start, it.end ?: b.exportedAt, it.backfilled) },
                 ).inserted(),
             ).also {
+                dao.importServiceSessions(b.serviceSessions.map { ServiceSessionEntity(it.packageName, it.start, it.end) })
                 dao.importGaps(b.dataGaps.map { DataGapEntity(it.start, it.end) })
                 dao.importApps(b.apps.map { AppInfoEntity(it.packageName, it.label, it.category, now) })
             }

@@ -135,4 +135,44 @@ class TrackingManagerTest {
         assertTrue(settings.current().periodRepairDone)
         assertEquals(1, dao.log(0).first().count { it.type == LogType.REPAIRED })
     }
+
+    @Test
+    fun `background services survive across syncs and close once`() = runBlocking {
+        use(now - h, 5)
+        tracking.enable()
+        val dao = db.usageDao()
+        val musicStart = now + 60_000L
+        events += RawEvent(EventType.SERVICE_START, musicStart, "music", "Playback")
+        now += h
+        tracking.sync()
+        assertEquals(listOf(Triple("music", musicStart, now)), dao.allServiceSessions().map { Triple(it.packageName, it.start, it.end) })
+
+        // Still playing two syncs later: the same row is extended, no duplicates.
+        now += h
+        tracking.sync()
+        val stopAt = now + 5 * 60_000L
+        events += RawEvent(EventType.SERVICE_STOP, stopAt, "music", "Playback")
+        now += h
+        tracking.sync()
+        assertEquals(listOf(Triple("music", musicStart, stopAt)), dao.allServiceSessions().map { Triple(it.packageName, it.start, it.end) })
+        assertEquals(emptyList<Any>(), settings.current().openServices)
+    }
+
+    @Test
+    fun `split screen apps are stored as overlapping sessions`() = runBlocking {
+        tracking.enable()
+        val t = now + 60_000L
+        events += RawEvent(EventType.SCREEN_ON, t)
+        events += RawEvent(EventType.UNLOCK, t + 500)
+        events += RawEvent(EventType.APP_RESUMED, t + 1_000, "video", "Player")
+        events += RawEvent(EventType.APP_RESUMED, t + 2_000, "chat", "Main")
+        events += RawEvent(EventType.APP_PAUSED, t + 60_000, "chat", "Main")
+        events += RawEvent(EventType.APP_STOPPED, t + 60_500, "chat", "Main")
+        events += RawEvent(EventType.SCREEN_OFF, t + 120_000)
+        now += h
+        tracking.sync()
+        val apps = db.usageDao().allAppSessions().associate { it.packageName to (it.end - it.start) }
+        assertEquals(119_000L, apps["video"])
+        assertEquals(58_000L, apps["chat"])
+    }
 }

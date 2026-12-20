@@ -110,7 +110,12 @@ class TrackerViewModel(private val c: AppContainer) : ViewModel() {
 }
 
 @Composable
-fun TrackerScreen(permissions: PermissionState, onOpenApp: (String) -> Unit, onSeeAllApps: () -> Unit) {
+fun TrackerScreen(
+    permissions: PermissionState,
+    onOpenApp: (String) -> Unit,
+    onSeeAllApps: () -> Unit,
+    onOpenSessions: () -> Unit,
+) {
     val context = LocalContext.current
     val vm: TrackerViewModel = viewModel { TrackerViewModel(context.container) }
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -130,6 +135,7 @@ fun TrackerScreen(permissions: PermissionState, onOpenApp: (String) -> Unit, onS
         onOpenBattery = { Permissions.openBatteryOptimizationSettings(context) },
         onOpenApp = onOpenApp,
         onSeeAllApps = onSeeAllApps,
+        onOpenSessions = onOpenSessions,
     )
 }
 
@@ -146,6 +152,7 @@ fun TrackerContent(
     onOpenBattery: () -> Unit,
     onOpenApp: (String) -> Unit,
     onSeeAllApps: () -> Unit,
+    onOpenSessions: () -> Unit = {},
 ) {
     val s = settings
     val zone = ZoneId.systemDefault()
@@ -196,7 +203,17 @@ fun TrackerContent(
                 }
 
                 val dayRange = TimeRanges.dayRange(LocalDate.now(zone), zone)
-                Panel("Timeline", subtitle = "Screen sessions, 00 – 24 h") {
+                Panel(
+                    "Timeline",
+                    subtitle = "${bundle.sessionLog.size} screen sessions today",
+                    trailing = {
+                        Text(
+                            "SESSION LOG →",
+                            style = LabelStyle.copy(color = Palette.Accent),
+                            modifier = Modifier.clickable(onClick = onOpenSessions).padding(6.dp),
+                        )
+                    },
+                ) {
                     if (bundle.timeline.isEmpty()) EmptyHint("No sessions yet today.")
                     else DayTimeline(bundle.timeline, dayRange.start, dayRange.end, now)
                     Spacer(Modifier.height(6.dp))

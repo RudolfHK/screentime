@@ -8,6 +8,8 @@ data class RawEvent(
     val type: EventType,
     val timestamp: Long,
     val packageName: String? = null,
+    /** Activity or service class; distinguishes several activities / services of one app. */
+    val className: String? = null,
 )
 
 enum class EventType {
@@ -17,6 +19,11 @@ enum class EventType {
     UNLOCK,
     APP_RESUMED,
     APP_PAUSED,
+    /** Activity no longer visible (API 29+). Lets paused-but-visible apps (PiP, split screen) keep counting. */
+    APP_STOPPED,
+    /** A foreground service started / stopped: the app works in the background (music, navigation, …). */
+    SERVICE_START,
+    SERVICE_STOP,
     SHUTDOWN,
     STARTUP,
 }
@@ -39,6 +46,9 @@ data class AppSession(
     val start: Long,
     val end: Long,
 )
+
+/** Time an app ran a foreground service (background activity), keyed like [AppSession]. */
+typealias ServiceSession = AppSession
 
 data class NotificationEvent(
     val packageName: String,

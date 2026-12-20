@@ -21,6 +21,8 @@ data class BackupBundle(
     val unlocks: List<Long> = emptyList(),
     val appSessions: List<BackupAppSession> = emptyList(),
     val notifications: List<BackupNotification> = emptyList(),
+    /** Background activity (foreground services). Absent in backups from older versions. */
+    val serviceSessions: List<BackupAppSession> = emptyList(),
     val apps: List<BackupApp> = emptyList(),
     val settings: BackupSettings? = null,
 ) {
@@ -88,6 +90,7 @@ object BackupCodec {
     private fun sanitize(b: BackupBundle) = b.copy(
         screenSessions = b.screenSessions.filter { it.end > it.start && (it.unlockAt == null || it.unlockAt in it.start..it.end) },
         appSessions = b.appSessions.filter { it.end > it.start && it.packageName.isNotBlank() },
+        serviceSessions = b.serviceSessions.filter { it.end > it.start && it.packageName.isNotBlank() },
         trackingPeriods = b.trackingPeriods.filter { it.end == null || it.end >= it.start },
         dataGaps = b.dataGaps.filter { it.end > it.start },
         unlocks = b.unlocks.filter { it > 0 },

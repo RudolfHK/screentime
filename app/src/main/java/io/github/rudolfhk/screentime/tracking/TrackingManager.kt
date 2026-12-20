@@ -3,12 +3,14 @@ package io.github.rudolfhk.screentime.tracking
 import android.content.Context
 import androidx.room.withTransaction
 import io.github.rudolfhk.screentime.core.RawEvent
+import io.github.rudolfhk.screentime.core.ServiceTracker
 import io.github.rudolfhk.screentime.core.SessionBuilder
 import io.github.rudolfhk.screentime.data.AppDatabase
 import io.github.rudolfhk.screentime.data.AppSessionEntity
 import io.github.rudolfhk.screentime.data.DataGapEntity
 import io.github.rudolfhk.screentime.data.LogType
 import io.github.rudolfhk.screentime.data.ScreenSessionEntity
+import io.github.rudolfhk.screentime.data.ServiceSessionEntity
 import io.github.rudolfhk.screentime.data.SettingsStore
 import io.github.rudolfhk.screentime.data.TrackingLogEntity
 import io.github.rudolfhk.screentime.data.TrackingPeriodEntity
@@ -132,7 +134,11 @@ class TrackingManager(
             }
         }
 
+        // Background services keep their own cursor: they can run for days, longer than we re-read.
+        val services = ServiceTracker.apply(s.openServices, events, cursor = s.serviceCursor, until = now, clipFrom = clipFrom)
+
         db.withTransaction {
+            dao.upsertServiceSessions(services.sessions.map { ServiceSessionEntity(it.packageName, it.start, it.end) })
             dao.upsertScreenSessions(built.screenSessions.map { ScreenSessionEntity(it.start, it.end, it.unlockAt) })
             dao.upsertAppSessions(built.appSessions.map { AppSessionEntity(it.packageName, it.start, it.end) })
             dao.insertUnlocks(built.unlocks.map { UnlockEntity(it) })
@@ -140,6 +146,7 @@ class TrackingManager(
         }
         // Never re-read more than MAX_REREAD_MS: protects against a session that never closes.
         settings.recordSync(queryFrom = maxOf(built.nextQueryFrom, now - MAX_REREAD_MS), at = now)
+        settings.saveServiceState(cursor = now, open = services.open)
 
         resolveNewApps(now)
         dao.pruneSyncLog(now - SYNC_LOG_KEEP_MS)

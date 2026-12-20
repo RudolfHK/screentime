@@ -31,7 +31,21 @@ class MigrationTest {
         db.query("SELECT COUNT(*) FROM tracking_log").use { it.moveToFirst(); assertEquals(1, it.getInt(0)) }
     }
 
+    @Test
+    fun `v2 to v3 keeps data and adds background sessions`() {
+        helper.createDatabase(DB3, 2).apply {
+            execSQL("INSERT INTO app_sessions (pkg, start_ts, end_ts) VALUES ('a', 1000, 5000)")
+            execSQL("INSERT INTO tracking_log (ts, type, value, detail) VALUES (1, 'STARTED', 0, NULL)")
+            close()
+        }
+        val db = helper.runMigrationsAndValidate(DB3, 3, true)
+        db.query("SELECT COUNT(*) FROM app_sessions").use { it.moveToFirst(); assertEquals(1, it.getInt(0)) }
+        db.query("SELECT COUNT(*) FROM tracking_log").use { it.moveToFirst(); assertEquals(1, it.getInt(0)) }
+        db.execSQL("INSERT INTO service_sessions (pkg, start_ts, end_ts) VALUES ('music', 1, 2)")
+    }
+
     private companion object {
+        const val DB3 = "migration-test-3"
         const val DB = "migration-test"
     }
 }

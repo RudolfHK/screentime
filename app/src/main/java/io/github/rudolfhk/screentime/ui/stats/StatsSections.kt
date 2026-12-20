@@ -475,6 +475,14 @@ fun AppFactsPanel(stats: Stats, countNotifications: Boolean) {
                 { m -> MetricTile("Peak hour", usage.peakHour?.let { "${it.toString().padStart(2, '0')}:00" } ?: "–", m, caption = "most use") },
                 { m -> MetricTile("Opens / day", "%.1f".format(if (stats.days.isNotEmpty()) usage.launches.toDouble() / stats.days.size else 0.0), m, caption = "${usage.launches} in total") },
                 { m -> MetricTile("Notif. / open", if (countNotifications && usage.launches > 0) "%.1f".format(usage.notifications.toDouble() / usage.launches) else "–", m, caption = "${usage.notifications} received") },
+                { m ->
+                    val unlocks = stats.unlockBehaviour.sessions
+                    MetricTile(
+                        "First after unlock", "${usage.firstAfterUnlock}×", m,
+                        caption = if (unlocks > 0) "${Format.percent(usage.firstAfterUnlock.toDouble() / unlocks)} of $unlocks unlocks" else "no unlocks",
+                    )
+                },
+                { m -> MetricTile("Background", Format.duration(usage.backgroundTime), m, caption = "music, calls, navigation…") },
             ),
         )
         Divider()
@@ -632,19 +640,33 @@ fun HighlightsPanel(stats: Stats) {
 }
 
 @Composable
-fun DailyLogPanel(stats: Stats, goalMs: Long, apps: Map<String, AppInfoEntity> = emptyMap()) {
+fun DailyLogPanel(
+    stats: Stats,
+    goalMs: Long,
+    apps: Map<String, AppInfoEntity> = emptyMap(),
+    onOpenDay: ((java.time.LocalDate) -> Unit)? = null,
+) {
     var showAll by remember { mutableStateOf(false) }
     val days = stats.days.reversed()
     val maxT = days.maxOfOrNull { it.screenTime }?.coerceAtLeast(1) ?: 1
     val df = DateTimeFormatter.ofPattern("EEE dd.MM")
     val countHeader = if (stats.filtered) "Opens" else "Unl."
-    Panel("Daily log", subtitle = if (stats.filtered) "Newest first" else "Newest first · top apps per day", contentPadding = PaddingValues(bottom = 4.dp)) {
+    Panel(
+        "Daily log",
+        subtitle = (if (stats.filtered) "Newest first" else "Newest first · top apps per day") + if (onOpenDay != null) " · tap a day for its sessions" else "",
+        contentPadding = PaddingValues(bottom = 4.dp),
+    ) {
         TableHeader(listOf("Date" to 1.25f, "Time" to 1.15f, countHeader to 0.6f, "First" to 0.75f, "Last" to 0.75f))
         val shown = if (showAll) days else days.take(31)
         shown.forEachIndexed { idx, d ->
             if (idx > 0) Divider()
             val over = goalMs > 0 && !stats.filtered && d.screenTime > goalMs
-            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .then(if (onOpenDay != null) Modifier.clickable { onOpenDay(d.date) } else Modifier)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(df.format(d.date), style = MetaStyle.copy(color = Palette.Text, fontSize = 12.sp), modifier = Modifier.weight(1.25f))
                     Text(Format.duration(d.screenTime), style = NumberStyle.copy(fontSize = 13.sp, color = if (over) Palette.Bad else Palette.Text), modifier = Modifier.weight(1.15f))
@@ -780,5 +802,112 @@ fun NotificationsPanel(stats: Stats, apps: Map<String, AppInfoEntity>, enabled: 
             }
         }
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Unlock behaviour & background activity
+// ---------------------------------------------------------------------------------------------
+
+/** What the phone gets unlocked for: first app, sequences, unlocks without any app. */
+@Composable
+fun UnlockBehaviourPanel(stats: Stats, apps: Map<String, AppInfoEntity>, onOpenApp: (String) -> Unit) {
+    val b = stats.unlockBehaviour
+    if (stats.filtered || b.sessions == 0) return
+    val withApp = b.sessions - b.withoutApp
+    Panel("After unlocking", subtitle = "What you unlock the phone for", contentPadding = PaddingValues(0.dp)) {
+        MetricGrid(
+            listOf(
+                { m -> MetricTile("Unlocks", "${b.sessions}", m, caption = "${withApp} opened an app") },
+                { m -> MetricTile("Just checking", Format.percent(b.withoutApp.toDouble() / b.sessions), m, caption = "${b.withoutApp}× no app opened") },
+                { m -> MetricTile("Apps / unlock", "%.1f".format(b.avgAppsPerSession), m, caption = "different apps") },
+                { m -> MetricTile("To first app", Format.durationPrecise(b.medianTimeToFirstApp), m, caption = "median after unlock") },
+            ),
+        )
+        if (b.firstApps.isNotEmpty()) {
+            Divider()
+            Text("FIRST APP AFTER UNLOCK", style = LabelStyle.copy(fontSize = 9.sp, color = Palette.TextFaint), modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 4.dp))
+            val max = b.firstApps.first().second
+            b.firstApps.take(8).forEachIndexed { i, (pkg, count) ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { onOpenApp(pkg) }.padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AppIcon(pkg, 26.dp, label = apps[pkg]?.label)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(apps[pkg]?.label ?: pkg.substringAfterLast('.'), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text("${count}×", style = NumberStyle.copy(fontSize = 13.sp))
+                            Text(Format.percent(count.toDouble() / withApp.coerceAtLeast(1)), style = MetaStyle.copy(fontSize = 10.sp), modifier = Modifier.width(40.dp), textAlign = TextAlign.End)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        ProportionBar(count.toFloat() / max, Palette.series[i % Palette.series.size], height = 3.dp)
+                    }
+                }
+            }
+        }
+        if (b.chains.isNotEmpty()) {
+            Divider(Modifier.padding(top = 6.dp))
+            Text("COMMON SEQUENCES", style = LabelStyle.copy(fontSize = 9.sp, color = Palette.TextFaint), modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 4.dp))
+            b.chains.take(6).forEach { (chain, count) ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    chain.forEachIndexed { i, pkg ->
+                        if (i > 0) Text("→", style = MetaStyle.copy(color = Palette.TextDim), modifier = Modifier.padding(horizontal = 4.dp))
+                        AppIcon(pkg, 22.dp, label = apps[pkg]?.label)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        chain.joinToString(" → ") { apps[it]?.label ?: it.substringAfterLast('.') },
+                        style = MetaStyle.copy(fontSize = 11.sp, color = Palette.TextDim),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text("${count}×", style = NumberStyle.copy(fontSize = 12.sp))
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+    }
+}
+
+/** Foreground-service time: apps working while you are not looking at them. */
+@Composable
+fun BackgroundPanel(stats: Stats, apps: Map<String, AppInfoEntity>, onOpenApp: (String) -> Unit) {
+    val bg = stats.background
+    val onScreen = stats.apps.associate { it.packageName to it.total }
+    Panel(
+        "Background activity",
+        subtitle = "Apps running in the background (music, navigation, calls, sync). Not part of screen time.",
+        contentPadding = PaddingValues(top = 6.dp, bottom = 6.dp),
+    ) {
+        if (bg.isEmpty()) {
+            EmptyHint("No background activity recorded in this period (needs Android 10 or newer).", Modifier.padding(horizontal = 14.dp))
+            return@Panel
+        }
+        val max = bg.first().total
+        bg.take(12).forEachIndexed { i, b ->
+            if (i > 0) Divider(Modifier.padding(start = 14.dp))
+            Row(
+                Modifier.fillMaxWidth().clickable { onOpenApp(b.packageName) }.padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AppIcon(b.packageName, 30.dp, label = apps[b.packageName]?.label)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(apps[b.packageName]?.label ?: b.packageName.substringAfterLast('.'), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text(Format.duration(b.total), style = NumberStyle.copy(fontSize = 13.sp))
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    ProportionBar(b.total.toFloat() / max, Palette.Steel, height = 3.dp)
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        "${b.sessions}× · longest ${Format.duration(b.longest)} · ${Format.duration(onScreen[b.packageName] ?: 0)} on screen",
+                        style = MetaStyle.copy(fontSize = 10.sp),
+                    )
+                }
+            }
+        }
     }
 }

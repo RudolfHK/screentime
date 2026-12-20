@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import io.github.rudolfhk.screentime.core.ServiceTracker
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -36,6 +37,10 @@ data class Settings(
     val backfillPending: Boolean = false,
     /** One-time repair of periods damaged by the old backfill bug has run. */
     val periodRepairDone: Boolean = false,
+    /** Background-service events up to here have been applied. */
+    val serviceCursor: Long = 0,
+    /** Foreground services running at [serviceCursor]. */
+    val openServices: List<ServiceTracker.Open> = emptyList(),
 )
 
 class SettingsStore(private val context: Context) {
@@ -55,6 +60,8 @@ class SettingsStore(private val context: Context) {
         val hasEverTracked = booleanPreferencesKey("has_ever_tracked")
         val backfillPending = booleanPreferencesKey("backfill_pending")
         val periodRepairDone = booleanPreferencesKey("period_repair_done")
+        val serviceCursor = longPreferencesKey("service_cursor")
+        val openServices = stringSetPreferencesKey("open_services")
     }
 
     val settings: Flow<Settings> = context.dataStore.data.map { p ->
@@ -73,6 +80,8 @@ class SettingsStore(private val context: Context) {
             hasEverTracked = p[Keys.hasEverTracked] ?: false,
             backfillPending = p[Keys.backfillPending] ?: false,
             periodRepairDone = p[Keys.periodRepairDone] ?: false,
+            serviceCursor = p[Keys.serviceCursor] ?: 0,
+            openServices = p[Keys.openServices].orEmpty().mapNotNull(::decodeService),
         )
     }
 
@@ -84,6 +93,9 @@ class SettingsStore(private val context: Context) {
         it[Keys.queryFrom] = queryFrom
         it[Keys.hasEverTracked] = true
         it[Keys.backfillPending] = backfill
+        // Background services: start fresh, applying every event from the first read on.
+        it[Keys.serviceCursor] = queryFrom - 1
+        it.remove(Keys.openServices)
         // A fresh start never needs the legacy repair.
         if (backfill) it[Keys.periodRepairDone] = true
     }
@@ -91,10 +103,18 @@ class SettingsStore(private val context: Context) {
     /** Test hook: forget all settings. */
     internal suspend fun resetForTest() = context.dataStore.edit { it.clear() }
 
+    suspend fun saveServiceState(cursor: Long, open: List<ServiceTracker.Open>) = context.dataStore.edit {
+        it[Keys.serviceCursor] = cursor
+        it[Keys.openServices] = open.map(::encodeService).toSet()
+    }
+
     suspend fun finishBackfill() = context.dataStore.edit { it[Keys.backfillPending] = false }
     suspend fun markPeriodRepairDone() = context.dataStore.edit { it[Keys.periodRepairDone] = true }
 
-    suspend fun stopTracking() = context.dataStore.edit { it[Keys.trackingEnabled] = false }
+    suspend fun stopTracking() = context.dataStore.edit {
+        it[Keys.trackingEnabled] = false
+        it.remove(Keys.openServices)
+    }
 
     suspend fun recordSync(queryFrom: Long, at: Long) = context.dataStore.edit {
         it[Keys.queryFrom] = queryFrom
@@ -112,4 +132,15 @@ class SettingsStore(private val context: Context) {
         it[Keys.excluded] = packages
         it[Keys.excludedInit] = true
     }
+}
+
+private const val SEP = "\t"
+
+private fun encodeService(o: ServiceTracker.Open) = listOf(o.packageName, o.start.toString(), o.services.joinToString(",")).joinToString(SEP)
+
+private fun decodeService(s: String): ServiceTracker.Open? {
+    val parts = s.split(SEP)
+    if (parts.size < 2) return null
+    val start = parts[1].toLongOrNull() ?: return null
+    return ServiceTracker.Open(parts[0], start, parts.getOrNull(2).orEmpty().split(",").toSet())
 }

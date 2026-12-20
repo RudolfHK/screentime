@@ -6,6 +6,7 @@ import io.github.rudolfhk.screentime.core.NotificationEvent
 import io.github.rudolfhk.screentime.core.PeriodSelection
 import io.github.rudolfhk.screentime.core.RangeKind
 import io.github.rudolfhk.screentime.core.ScreenSession
+import io.github.rudolfhk.screentime.core.SessionLog
 import io.github.rudolfhk.screentime.core.StatsCalculator
 import io.github.rudolfhk.screentime.core.StatsInput
 import io.github.rudolfhk.screentime.core.StatsQuery
@@ -103,6 +104,13 @@ object SampleData {
             trackingPeriods = listOf(TrackingPeriod(TimeRanges.startOfDay(today.minusDays(34), zone), null)),
             gaps = emptyList(),
             categories = apps.associate { it.first to it.third },
+            serviceSessions = (0..34).flatMap { d ->
+                val dayStart = TimeRanges.startOfDay(today.minusDays(d.toLong()), zone)
+                listOf(
+                    AppSession("com.spotify.music", dayStart + 17 * 60 * M, dayStart + (18 * 60 + 40) * M),
+                    AppSession("com.google.android.apps.maps", dayStart + 8 * 60 * M, dayStart + (8 * 60 + 25) * M),
+                ).filter { it.end < now }
+            },
         )
     }
 
@@ -142,6 +150,7 @@ object SampleData {
             apps = appInfo,
             settings = settings,
             firstTrackedAt = first,
+            sessionLog = if (selection.kind == RangeKind.DAY) SessionLog.build(input, range, emptySet()) else emptyList(),
             timeline = if (selection.kind == RangeKind.DAY) {
                 input.screenSessions.filter { it.end > range.start && it.start < range.end }.map { Triple(it.start, it.end, it.unlockAt != null) }
             } else emptyList(),

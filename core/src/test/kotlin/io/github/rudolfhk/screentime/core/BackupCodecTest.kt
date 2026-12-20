@@ -17,6 +17,7 @@ class BackupCodecTest {
             unlocks = listOf(11),
             appSessions = listOf(BackupAppSession("a.b", 12, 19)),
             notifications = listOf(BackupNotification("a.b", 15)),
+            serviceSessions = listOf(BackupAppSession("music", 1, 50)),
             apps = listOf(BackupApp("a.b", "A \"quoted\" app", 4)),
             settings = BackupSettings(90, listOf("x")),
         )
