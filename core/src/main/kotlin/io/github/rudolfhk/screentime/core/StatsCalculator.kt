@@ -29,6 +29,31 @@ data class StatsQuery(
     val excluded: Set<String> = emptySet(),
     val dailyGoalMs: Long = 0,
     val granularity: Granularity? = null,
+    /** User-defined app groups to report on. */
+    val groups: List<AppGroup> = emptyList(),
+)
+
+/** A user-defined set of apps ("Work", "Doomscrolling") with an optional daily limit. */
+data class AppGroup(
+    val id: Long,
+    val name: String,
+    val packages: Set<String>,
+    val goalMs: Long = 0,
+    val color: Int = 0,
+)
+
+data class GroupUsage(
+    val group: AppGroup,
+    val total: Long,
+    val launches: Int,
+    /** Time per bucket of [Stats.buckets]. */
+    val buckets: LongArray,
+    /** Time per day of [Stats.days]. */
+    val daily: LongArray,
+    val avgPerDay: Long,
+    val daysOverGoal: Int,
+    /** Members that were used in the range. */
+    val activeApps: Int,
 )
 
 /** Headline numbers, also computed for the previous period to show deltas. */
@@ -44,6 +69,8 @@ data class Summary(
     val appLaunches: Int,
     /** Average screen time per tracked day. */
     val avgPerDay: Long,
+    /** Days of the range on which tracking was on (the base of every per-day figure). */
+    val trackedDays: Int = 0,
 )
 
 data class AppUsage(
@@ -127,6 +154,8 @@ data class Stats(
     val insights: Insights = Insights(),
     val notifications: NotificationStats = NotificationStats(),
     val unlockBehaviour: UnlockBehaviour = UnlockBehaviour(),
+    /** Usage of each group in [StatsQuery.groups]. Independent of the package / category filter. */
+    val groups: List<GroupUsage> = emptyList(),
     /** Background activity per app, most first. */
     val background: List<BackgroundUsage> = emptyList(),
 )
@@ -240,6 +269,7 @@ object StatsCalculator {
             appTime = appTime,
             appLaunches = launches,
             avgPerDay = if (trackedDays > 0) (if (filtered) appTime else screenTime) / trackedDays else 0,
+            trackedDays = trackedDays,
         )
     }
 
@@ -402,6 +432,7 @@ object StatsCalculator {
             coverage = coverage(input.trackingPeriods, input.gaps, r, q.now),
             notifications = notificationStats(includedNotifications, includedApps, notifHourly, days.size),
             unlockBehaviour = behaviour,
+            groups = groupUsage(input, q, bounds, days),
             background = background,
             filtered = filtered,
             insights = insights,
@@ -455,6 +486,37 @@ object StatsCalculator {
             avgAppsPerSession = appCount.toDouble() / sessions.size,
             medianTimeToFirstApp = median(delays.sorted()),
         )
+    }
+
+    private fun groupUsage(input: StatsInput, q: StatsQuery, bounds: LongArray, days: List<DayHabit>): List<GroupUsage> {
+        if (q.groups.isEmpty()) return emptyList()
+        val r = q.range
+        val nb = bounds.size - 1
+        val dayBounds = if (days.isEmpty()) LongArray(0) else LongArray(days.size + 1) { i ->
+            if (i < days.size) TimeRanges.startOfDay(days[i].date, q.zone)
+            else TimeRanges.startOfDay(days.last().date.plusDays(1), q.zone)
+        }
+        val byPkg = input.appSessions.filter { it.packageName !in q.excluded && it.end > r.start && it.start < r.end }
+            .groupBy { it.packageName }
+        return q.groups.map { g ->
+            val sessions = g.packages.flatMap { byPkg[it].orEmpty() }
+            val buckets = LongArray(nb)
+            val daily = LongArray(maxOf(dayBounds.size - 1, 0))
+            for (a in sessions) {
+                distribute(a.start, a.end, bounds, buckets)
+                if (dayBounds.size > 1) distribute(a.start, a.end, dayBounds, daily)
+            }
+            GroupUsage(
+                group = g,
+                total = buckets.sum(),
+                launches = sessions.count { it.start in r },
+                buckets = buckets,
+                daily = daily,
+                avgPerDay = if (daily.isNotEmpty()) daily.sum() / daily.size else 0,
+                daysOverGoal = if (g.goalMs > 0) daily.count { it > g.goalMs } else 0,
+                activeApps = sessions.map { it.packageName }.distinct().size,
+            )
+        }.sortedByDescending { it.total }
     }
 
     private fun notificationStats(

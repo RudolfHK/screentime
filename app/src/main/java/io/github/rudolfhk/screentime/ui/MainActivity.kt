@@ -53,6 +53,7 @@ import io.github.rudolfhk.screentime.core.PeriodSelection
 import io.github.rudolfhk.screentime.core.RangeKind
 import io.github.rudolfhk.screentime.tracking.Permissions
 import io.github.rudolfhk.screentime.ui.appdetail.AppDetailScreen
+import io.github.rudolfhk.screentime.ui.groups.GroupsScreen
 import io.github.rudolfhk.screentime.ui.sessions.SessionLogScreen
 import io.github.rudolfhk.screentime.ui.settings.SettingsScreen
 import io.github.rudolfhk.screentime.ui.stats.StatsScreen
@@ -251,7 +252,11 @@ private fun AppRoot(permissions: PermissionState) {
                 )
             }
             composable(Tab.Stats.route) {
-                StatsScreen(onOpenApp = ::openApp, onOpenDay = { nav.navigate("sessions/${it.toEpochDay()}") })
+                StatsScreen(
+                    onOpenApp = ::openApp,
+                    onOpenDay = { nav.navigate("sessions/${it.toEpochDay()}") },
+                    onManageGroups = { nav.navigate("groups") },
+                )
             }
             composable("sessions/{day}", arguments = listOf(navArgument("day") { type = NavType.LongType })) { e ->
                 SessionLogScreen(
@@ -260,7 +265,8 @@ private fun AppRoot(permissions: PermissionState) {
                     onOpenApp = { pkg -> openApp(pkg, PeriodSelection(RangeKind.DAY, LocalDate.ofEpochDay(e.arguments!!.getLong("day")))) },
                 )
             }
-            composable(Tab.Settings.route) { SettingsScreen(permissions) }
+            composable(Tab.Settings.route) { SettingsScreen(permissions, onOpenGroups = { nav.navigate("groups") }) }
+            composable("groups") { GroupsScreen(onBack = { nav.popBackStack() }) }
             composable(
                 "app/{pkg}?kind={kind}&anchor={anchor}&cs={cs}&ce={ce}",
                 arguments = listOf(

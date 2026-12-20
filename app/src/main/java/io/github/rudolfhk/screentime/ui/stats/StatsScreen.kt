@@ -1,6 +1,18 @@
 package io.github.rudolfhk.screentime.ui.stats
 
 import androidx.compose.foundation.background
+import java.time.format.DateTimeFormatter
+import io.github.rudolfhk.screentime.ui.theme.NumberStyle
+import io.github.rudolfhk.screentime.ui.theme.LabelStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Folder
+import io.github.rudolfhk.screentime.data.StatsRequest
+import io.github.rudolfhk.screentime.data.CompareMode
+import io.github.rudolfhk.screentime.core.TimeWindow
+import io.github.rudolfhk.screentime.core.AppGroup
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -85,7 +97,15 @@ data class StatsFilter(
     val selection: PeriodSelection = PeriodSelection(RangeKind.WEEK, LocalDate.now()),
     val packages: Set<String>? = null,
     val category: Int? = null,
-)
+    val groupId: Long? = null,
+    val window: TimeWindow? = null,
+    val compare: CompareMode = CompareMode.PREVIOUS,
+    val compareStart: LocalDate? = null,
+    val compareEnd: LocalDate? = null,
+) {
+    fun toRequest() = StatsRequest(selection, packages, category, groupId, window, compare, compareStart, compareEnd)
+    val anyFilter: Boolean get() = packages != null || category != null || groupId != null || (window != null && !window.allDay)
+}
 
 enum class StatsSection(val label: String) { OVERVIEW("Overview"), APPS("Apps"), PATTERNS("Patterns"), DAYS("Days") }
 
@@ -94,7 +114,7 @@ class StatsViewModel(c: AppContainer) : ViewModel() {
     val filter = MutableStateFlow(StatsFilter())
 
     val bundle: StateFlow<StatsBundle?> = filter
-        .flatMapLatest { c.stats.stats(it.selection, it.packages, it.category) }
+        .flatMapLatest { c.stats.stats(it.toRequest()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val apps: StateFlow<List<AppInfoEntity>> = c.db.usageDao().apps()
@@ -113,12 +133,13 @@ class StatsViewModel(c: AppContainer) : ViewModel() {
         }
         knownToday = today
     }
-    fun setPackages(p: Set<String>?) = filter.update { it.copy(packages = p?.takeIf { s -> s.isNotEmpty() }) }
+    fun setPackages(p: Set<String>?) = filter.update { it.copy(packages = p?.takeIf { s -> s.isNotEmpty() }, groupId = null) }
     fun setCategory(c: Int?) = filter.update { it.copy(category = c) }
+    fun update(f: StatsFilter) { filter.value = f }
 }
 
 @Composable
-fun StatsScreen(onOpenApp: (String, PeriodSelection) -> Unit, onOpenDay: (LocalDate) -> Unit) {
+fun StatsScreen(onOpenApp: (String, PeriodSelection) -> Unit, onOpenDay: (LocalDate) -> Unit, onManageGroups: () -> Unit = {}) {
     val context = LocalContext.current
     val vm: StatsViewModel = viewModel { StatsViewModel(context.container) }
     val filter by vm.filter.collectAsStateWithLifecycle()
@@ -134,6 +155,8 @@ fun StatsScreen(onOpenApp: (String, PeriodSelection) -> Unit, onOpenDay: (LocalD
         onSetCategory = vm::setCategory,
         onOpenApp = { onOpenApp(it, filter.selection) },
         onOpenDay = onOpenDay,
+        onUpdateFilter = vm::update,
+        onManageGroups = onManageGroups,
     )
 }
 
@@ -148,6 +171,8 @@ fun StatsContent(
     onOpenApp: (String) -> Unit,
     initialSection: StatsSection = StatsSection.OVERVIEW,
     onOpenDay: (LocalDate) -> Unit = {},
+    onUpdateFilter: (StatsFilter) -> Unit = {},
+    onManageGroups: () -> Unit = {},
 ) {
     var section by rememberSaveable { mutableStateOf(initialSection) }
     var showAppPicker by remember { mutableStateOf(false) }
@@ -163,9 +188,14 @@ fun StatsContent(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             PeriodControls(filter.selection, bundle?.stats?.range, onSelect = onSelectPeriod)
-            FilterRow(filter, allApps, onPickApps = { showAppPicker = true }, onCategory = onSetCategory, onClear = {
-                onSetPackages(null); onSetCategory(null)
-            })
+            FilterRow(
+                filter, allApps, bundle?.groups.orEmpty(),
+                onPickApps = { showAppPicker = true },
+                onCategory = onSetCategory,
+                onUpdate = onUpdateFilter,
+                onManageGroups = onManageGroups,
+                onClear = { onUpdateFilter(filter.copy(packages = null, category = null, groupId = null, window = null)) },
+            )
             SectionTabs(StatsSection.entries.map { it to it.label }, section, { section = it })
 
             val b = bundle
@@ -178,12 +208,15 @@ fun StatsContent(
                     when (section) {
                         StatsSection.OVERVIEW -> {
                             SummaryPanel(st, b.previous, b.settings.countNotifications)
+                            InsightsPanel(b.insights)
                             TrendPanel(st, goal)
+                            LongTermTrendPanel(st)
                             TopAppsPanel(st, b.apps, b.previousApps, onOpenApp, onSeeAll = { section = StatsSection.APPS })
                             ComparisonPanel(st, b.previous, b.previousRange, b.partialComparison, b.settings.countNotifications)
                             CoveragePanel(st.coverage, st.range, b.log, b.settings)
                         }
                         StatsSection.APPS -> {
+                            GroupsPanel(st, onOpenGroup = { onUpdateFilter(filter.copy(groupId = it, packages = null)) }, onManage = onManageGroups)
                             if (filter.category == null) CategoryPanel(st, onSelectCategory = onSetCategory)
                             AppTimelinePanel(st, b.apps)
                             AppRankingPanel(st, b.apps, b.previousApps, onOpenApp)
@@ -201,6 +234,7 @@ fun StatsContent(
                         }
                         StatsSection.DAYS -> {
                             HighlightsPanel(st)
+                            CalendarPanel(st, goal, onOpenDay)
                             DailyLogPanel(st, goal, b.apps, onOpenDay = onOpenDay)
                         }
                     }
@@ -225,23 +259,42 @@ fun StatsContent(
 private fun FilterRow(
     filter: StatsFilter,
     apps: List<AppInfoEntity>,
+    groups: List<AppGroup>,
     onPickApps: () -> Unit,
     onCategory: (Int?) -> Unit,
+    onUpdate: (StatsFilter) -> Unit,
+    onManageGroups: () -> Unit,
     onClear: () -> Unit,
 ) {
     var catMenu by remember { mutableStateOf(false) }
+    var groupMenu by remember { mutableStateOf(false) }
+    var timeMenu by remember { mutableStateOf(false) }
+    var compareMenu by remember { mutableStateOf(false) }
+    var customWindow by remember { mutableStateOf(false) }
+    var customCompare by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val pk = filter.packages
+        val group = groups.firstOrNull { it.id == filter.groupId }
         val appLabel = when {
             pk == null -> "All apps"
             pk.size == 1 -> apps.firstOrNull { it.packageName == pk.first() }?.label ?: pk.first()
             else -> "${pk.size} apps"
         }
         FilterChip(appLabel, pk != null, icon = Icons.Filled.Apps, onClick = onPickApps)
+        Box {
+            FilterChip(group?.name ?: "Group", group != null, icon = Icons.Filled.Folder) { groupMenu = true }
+            DropdownMenu(expanded = groupMenu, onDismissRequest = { groupMenu = false }, containerColor = Palette.SurfaceHigh, shape = ControlShape) {
+                DropdownMenuItem(text = { Text("No group filter") }, onClick = { onUpdate(filter.copy(groupId = null)); groupMenu = false })
+                groups.forEach { g ->
+                    DropdownMenuItem(text = { Text(g.name) }, onClick = { onUpdate(filter.copy(groupId = g.id, packages = null)); groupMenu = false })
+                }
+                DropdownMenuItem(text = { Text("Manage groups…", color = Palette.Accent) }, onClick = { groupMenu = false; onManageGroups() })
+            }
+        }
         Box {
             FilterChip(filter.category?.let(AppCategories::label) ?: "All categories", filter.category != null, icon = Icons.Filled.Category) { catMenu = true }
             DropdownMenu(expanded = catMenu, onDismissRequest = { catMenu = false }, containerColor = Palette.SurfaceHigh, shape = ControlShape) {
@@ -251,9 +304,92 @@ private fun FilterRow(
                 }
             }
         }
-        if (filter.packages != null || filter.category != null) {
+        Box {
+            val w = filter.window?.takeIf { !it.allDay }
+            FilterChip(w?.label() ?: "All day", w != null, icon = Icons.Filled.Schedule) { timeMenu = true }
+            DropdownMenu(expanded = timeMenu, onDismissRequest = { timeMenu = false }, containerColor = Palette.SurfaceHigh, shape = ControlShape) {
+                DropdownMenuItem(text = { Text("All day") }, onClick = { onUpdate(filter.copy(window = null)); timeMenu = false })
+                TimeWindow.PRESETS.forEach { (name, preset) ->
+                    DropdownMenuItem(text = { Text("$name  ${preset.label()}") }, onClick = { onUpdate(filter.copy(window = preset)); timeMenu = false })
+                }
+                DropdownMenuItem(text = { Text("Custom…", color = Palette.Accent) }, onClick = { timeMenu = false; customWindow = true })
+            }
+        }
+        Box {
+            val cmpLabel = when (filter.compare) {
+                CompareMode.PREVIOUS -> "vs previous"
+                CompareMode.LAST_YEAR -> "vs last year"
+                CompareMode.NONE -> "No comparison"
+                CompareMode.CUSTOM -> "vs " + (filter.compareStart?.let { DateTimeFormatter.ofPattern("d MMM").format(it) } ?: "custom")
+            }
+            FilterChip(cmpLabel, filter.compare != CompareMode.PREVIOUS, icon = Icons.AutoMirrored.Filled.CompareArrows) { compareMenu = true }
+            DropdownMenu(expanded = compareMenu, onDismissRequest = { compareMenu = false }, containerColor = Palette.SurfaceHigh, shape = ControlShape) {
+                listOf(CompareMode.PREVIOUS, CompareMode.LAST_YEAR, CompareMode.NONE).forEach { mode ->
+                    DropdownMenuItem(text = { Text(mode.label) }, onClick = { onUpdate(filter.copy(compare = mode)); compareMenu = false })
+                }
+                DropdownMenuItem(text = { Text("Custom range…", color = Palette.Accent) }, onClick = { compareMenu = false; customCompare = true })
+            }
+        }
+        if (filter.anyFilter) {
             FilterChip("Clear", false, icon = Icons.Filled.Close, onClick = onClear)
         }
+    }
+    if (customWindow) {
+        TimeWindowDialog(
+            initial = filter.window ?: TimeWindow(9, 17),
+            onDismiss = { customWindow = false },
+            onApply = { onUpdate(filter.copy(window = it)); customWindow = false },
+        )
+    }
+    if (customCompare) {
+        DateRangeDialog(
+            title = "Compare with",
+            initialStart = filter.compareStart,
+            initialEnd = filter.compareEnd,
+            onDismiss = { customCompare = false },
+            onApply = { s, e ->
+                onUpdate(filter.copy(compare = CompareMode.CUSTOM, compareStart = s, compareEnd = e))
+                customCompare = false
+            },
+        )
+    }
+}
+
+/** Pick a daily time window by hour (e.g. 22:00 – 06:00). */
+@Composable
+private fun TimeWindowDialog(initial: TimeWindow, onDismiss: () -> Unit, onApply: (TimeWindow) -> Unit) {
+    var start by remember { mutableStateOf(initial.startHour) }
+    var end by remember { mutableStateOf(initial.endHour % 24) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Time of day") },
+        text = {
+            Column {
+                Text("Only usage inside this window is counted, every day.", fontSize = 12.sp, color = Palette.TextDim)
+                Spacer(Modifier.height(12.dp))
+                HourStepper("From", start) { start = it }
+                HourStepper("Until", end) { end = it }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (start == end) "Whole day" else "${TimeWindow(start, end).hours} hours per day",
+                    style = MetaStyle,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onApply(TimeWindow(start, end)) }) { Text("APPLY", color = Palette.Accent) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("CANCEL", color = Palette.TextDim) } },
+        containerColor = Palette.Surface,
+        shape = ControlShape,
+    )
+}
+
+@Composable
+private fun HourStepper(label: String, hour: Int, onChange: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Text(label.uppercase(), style = LabelStyle, modifier = Modifier.weight(1f))
+        TextButton(onClick = { onChange((hour + 23) % 24) }) { Text("−", color = Palette.Text, fontSize = 18.sp) }
+        Text(hour.toString().padStart(2, '0') + ":00", style = NumberStyle.copy(fontSize = 18.sp), modifier = Modifier.width(72.dp), textAlign = TextAlign.Center)
+        TextButton(onClick = { onChange((hour + 1) % 24) }) { Text("+", color = Palette.Text, fontSize = 18.sp) }
     }
 }
 

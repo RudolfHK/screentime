@@ -1,6 +1,8 @@
 package io.github.rudolfhk.screentime.ui
 
 import io.github.rudolfhk.screentime.core.AppCategories
+import io.github.rudolfhk.screentime.core.AppGroup
+import io.github.rudolfhk.screentime.core.InsightGenerator
 import io.github.rudolfhk.screentime.core.AppSession
 import io.github.rudolfhk.screentime.core.NotificationEvent
 import io.github.rudolfhk.screentime.core.PeriodSelection
@@ -132,17 +134,28 @@ object SampleData {
         )).sortedByDescending { it.ts }
     }
 
+    val groups = listOf(
+        AppGroup(1, "Social", setOf("com.instagram.android", "com.whatsapp", "org.telegram.messenger", "com.reddit.frontpage"), 90 * M, 0),
+        AppGroup(2, "Video & games", setOf("com.google.android.youtube", "com.supercell.clashroyale"), 60 * M, 1),
+        AppGroup(3, "Productive", setOf("com.android.chrome", "com.google.android.gm", "com.google.android.apps.maps"), 0, 2),
+    )
+
     fun bundle(selection: PeriodSelection, packages: Set<String>? = null): StatsBundle {
         val now = System.currentTimeMillis()
         val first = input.trackingPeriods.first().start
         val range = TimeRanges.resolve(selection, zone, first, now)
-        val q = StatsQuery(range, zone, now, packages = packages, dailyGoalMs = settings.dailyGoalMinutes * M)
+        val q = StatsQuery(range, zone, now, packages = packages, dailyGoalMs = settings.dailyGoalMinutes * M, groups = groups)
         val fullPrev = TimeRanges.previous(selection)?.let { TimeRanges.resolve(it, zone, first, now) }
         val prev = fullPrev?.let { TimeRanges.comparablePrevious(range, it, now) }
+        val stats = StatsCalculator.calculate(input, q)
+        val previous = prev?.let { StatsCalculator.summarize(input, q.copy(range = it)) }
+        val previousApps = prev?.let { StatsCalculator.appTotals(input, q.copy(range = it)) } ?: emptyMap()
         return StatsBundle(
             selection = selection,
-            stats = StatsCalculator.calculate(input, q),
-            previous = prev?.let { StatsCalculator.summarize(input, q.copy(range = it)) },
+            stats = stats,
+            previous = previous,
+            groups = groups,
+            insights = InsightGenerator.generate(stats, previous, previousApps, { appInfo[it]?.label ?: it }, settings.dailyGoalMinutes * M),
             previousApps = prev?.let { StatsCalculator.appTotals(input, q.copy(range = it)) } ?: emptyMap(),
             previousRange = prev,
             partialComparison = prev != null && prev != fullPrev,

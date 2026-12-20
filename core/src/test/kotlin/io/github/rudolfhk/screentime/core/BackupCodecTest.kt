@@ -20,6 +20,8 @@ class BackupCodecTest {
             serviceSessions = listOf(BackupAppSession("music", 1, 50)),
             apps = listOf(BackupApp("a.b", "A \"quoted\" app", 4)),
             settings = BackupSettings(90, listOf("x")),
+            groups = listOf(BackupGroup("Social", 2, 60, listOf("a.b", "c.d"))),
+            categoryOverrides = listOf(BackupApp("a.b", "", 7)),
         )
         assertEquals(b, BackupCodec.decode(BackupCodec.encode(b)))
     }

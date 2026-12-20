@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import io.github.rudolfhk.screentime.ui.theme.LabelStyle
 import io.github.rudolfhk.screentime.ui.theme.MetaStyle
 import io.github.rudolfhk.screentime.ui.theme.NumberStyle
@@ -464,6 +465,182 @@ fun Sparkline(values: LongArray, modifier: Modifier = Modifier, color: Color = P
             } else {
                 drawRect(Palette.Grid, topLeft = Offset(x, size.height - 1.5f), size = Size(w, 1.5f))
             }
+        }
+    }
+}
+
+/**
+ * Daily values as faint bars with 7- and 30-day moving-average lines on top.
+ * [dates] label the x axis (first, middle and last are shown).
+ */
+@Composable
+fun TrendLineChart(
+    daily: List<Long>,
+    ma7: List<Long>,
+    ma30: List<Long>,
+    dates: List<String>,
+    format: (Long) -> String,
+    modifier: Modifier = Modifier,
+    height: Int = 170,
+) {
+    if (daily.size < 2) return
+    val measurer = rememberTextMeasurer()
+    val axisStyle = MetaStyle.copy(fontSize = 9.sp)
+    val maxValue = daily.max().coerceAtLeast(1L)
+    Column(modifier) {
+        Canvas(Modifier.fillMaxWidth().height(height.dp)) {
+            val axisW = 34.dp.toPx()
+            val labelH = 16.dp.toPx()
+            val chartH = size.height - labelH
+            val plotW = size.width - axisW
+            val n = daily.size
+            val slot = plotW / n
+            fun x(i: Int) = axisW + i * slot + slot / 2
+            fun y(v: Long) = chartH - (v.toFloat() / maxValue) * (chartH - 6.dp.toPx())
+
+            listOf(0L, maxValue / 2, maxValue).forEach { v ->
+                val yy = y(v)
+                drawLine(if (v == 0L) Palette.Outline else Palette.Grid, Offset(axisW, yy), Offset(size.width, yy), strokeWidth = 1f)
+                if (v > 0) {
+                    val l = measurer.measure(format(v), axisStyle)
+                    drawText(l, topLeft = Offset(0f, (yy - l.size.height / 2).coerceAtLeast(0f)))
+                }
+            }
+            val barW = (slot * 0.7f).coerceAtLeast(1f)
+            daily.forEachIndexed { i, v ->
+                if (v > 0) drawRect(Palette.AccentDim, topLeft = Offset(x(i) - barW / 2, y(v)), size = Size(barW, chartH - y(v)))
+            }
+            fun line(values: List<Long>, color: Color, width: Float) {
+                val path = androidx.compose.ui.graphics.Path()
+                values.forEachIndexed { i, v -> if (i == 0) path.moveTo(x(i), y(v)) else path.lineTo(x(i), y(v)) }
+                drawPath(path, color, style = androidx.compose.ui.graphics.drawscope.Stroke(width))
+            }
+            if (ma30.size == n && n >= 30) line(ma30, Palette.Steel, 2.dp.toPx())
+            if (ma7.size == n) line(ma7, Palette.Accent, 2.dp.toPx())
+
+            listOf(0, n / 2, n - 1).distinct().forEach { i ->
+                val l = measurer.measure(dates.getOrElse(i) { "" }, axisStyle)
+                val xx = (x(i) - l.size.width / 2).coerceIn(axisW, size.width - l.size.width)
+                drawText(l, topLeft = Offset(xx, chartH + 4.dp.toPx()))
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Legend(
+            buildList {
+                add(Palette.AccentDim to "daily")
+                add(Palette.Accent to "7-day average")
+                if (daily.size >= 30) add(Palette.Steel to "30-day average")
+            },
+        )
+    }
+}
+
+/** A day cell for [CalendarHeatmap]. */
+data class CalendarDay(val date: java.time.LocalDate, val value: Long, val overGoal: Boolean)
+
+/**
+ * Calendar coloured by daily use. Up to 6 weeks: a month-style grid with day numbers.
+ * Longer: a compact year-style grid (columns = weeks, rows = weekdays) with month labels.
+ */
+@Composable
+fun CalendarHeatmap(days: List<CalendarDay>, onDayClick: (java.time.LocalDate) -> Unit, modifier: Modifier = Modifier) {
+    if (days.isEmpty()) return
+    val measurer = rememberTextMeasurer()
+    val maxV = days.maxOf { it.value }.coerceAtLeast(1L)
+    fun color(v: Long) = if (v <= 0) Palette.Grid else lerp(Palette.AccentDim, Palette.Accent, 0.15f + 0.85f * (v.toFloat() / maxV))
+    val first = days.first().date
+    // Monday of the first week.
+    val gridStart = first.minusDays((first.dayOfWeek.value - 1).toLong())
+    val weeks = ((java.time.temporal.ChronoUnit.DAYS.between(gridStart, days.last().date)) / 7 + 1).toInt()
+    val byDate = days.associateBy { it.date }
+    val compact = weeks > 6
+    val labelStyle = MetaStyle.copy(fontSize = 9.sp)
+
+    Column(modifier) {
+        if (!compact) {
+            Row(Modifier.fillMaxWidth()) {
+                listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN").forEach {
+                    Text(it, style = LabelStyle.copy(fontSize = 8.sp, color = Palette.TextFaint), modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+        }
+        val cellGap = 3.dp
+        val heightDp = if (compact) 7 * 12 + 16 else weeks * 44
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .height(heightDp.dp)
+                .pointerInput(days) {
+                    detectTapGestures { pos ->
+                        val top = if (compact) 16.dp.toPx() else 0f
+                        val cols = if (compact) weeks else 7
+                        val rows = if (compact) 7 else weeks
+                        val left = if (compact) 22.dp.toPx() else 0f
+                        val cw = (size.width - left) / cols
+                        val ch = (size.height - top) / rows
+                        val c = ((pos.x - left) / cw).toInt()
+                        val r = ((pos.y - top) / ch).toInt()
+                        if (c in 0 until cols && r in 0 until rows) {
+                            val offset = if (compact) c * 7 + r else r * 7 + c
+                            val date = gridStart.plusDays(offset.toLong())
+                            if (date in byDate) onDayClick(date)
+                        }
+                    }
+                },
+        ) {
+            val gap = cellGap.toPx()
+            val top = if (compact) 16.dp.toPx() else 0f
+            val left = if (compact) 22.dp.toPx() else 0f
+            val cols = if (compact) weeks else 7
+            val rows = if (compact) 7 else weeks
+            val cw = (size.width - left) / cols
+            val ch = (size.height - top) / rows
+            var lastMonth = -1
+            for (i in 0 until weeks * 7) {
+                val date = gridStart.plusDays(i.toLong())
+                val c = if (compact) i / 7 else i % 7
+                val r = if (compact) i % 7 else i / 7
+                val x = left + c * cw
+                val y = top + r * ch
+                val d = byDate[date]
+                if (d != null) {
+                    drawRect(color(d.value), topLeft = Offset(x + gap / 2, y + gap / 2), size = Size(cw - gap, ch - gap))
+                    if (d.overGoal) {
+                        drawRect(Palette.Bad, topLeft = Offset(x + gap / 2, y + gap / 2), size = Size(cw - gap, ch - gap), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
+                    }
+                    if (!compact) {
+                        val l = measurer.measure(date.dayOfMonth.toString(), labelStyle.copy(color = if (d.value > maxV / 2) Palette.Bg else Palette.TextDim))
+                        drawText(l, topLeft = Offset(x + 5.dp.toPx(), y + 4.dp.toPx()))
+                    }
+                }
+                if (compact && r == 0 && date.monthValue != lastMonth) {
+                    lastMonth = date.monthValue
+                    val l = measurer.measure(date.month.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.getDefault()), labelStyle)
+                    drawText(l, topLeft = Offset(x, 0f))
+                }
+            }
+            if (compact) {
+                listOf(0 to "M", 2 to "W", 4 to "F").forEach { (r, t) ->
+                    val l = measurer.measure(t, labelStyle)
+                    drawText(l, topLeft = Offset(0f, top + r * ch + (ch - l.size.height) / 2))
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("LESS", style = LabelStyle.copy(fontSize = 9.sp, color = Palette.TextFaint))
+            Spacer(Modifier.width(6.dp))
+            listOf(0f, 0.25f, 0.5f, 0.75f, 1f).forEach { t ->
+                Box(Modifier.size(width = 16.dp, height = 8.dp).background(lerp(Palette.AccentDim, Palette.Accent, 0.15f + 0.85f * t)))
+                Spacer(Modifier.width(2.dp))
+            }
+            Spacer(Modifier.width(4.dp))
+            Text("MORE", style = LabelStyle.copy(fontSize = 9.sp, color = Palette.TextFaint))
+            Spacer(Modifier.width(14.dp))
+            Box(Modifier.size(10.dp).border(1.5.dp, Palette.Bad))
+            Spacer(Modifier.width(6.dp))
+            Text("OVER GOAL", style = LabelStyle.copy(fontSize = 9.sp, color = Palette.TextFaint))
         }
     }
 }

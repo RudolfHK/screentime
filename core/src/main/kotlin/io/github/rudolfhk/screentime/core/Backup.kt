@@ -25,12 +25,24 @@ data class BackupBundle(
     val serviceSessions: List<BackupAppSession> = emptyList(),
     val apps: List<BackupApp> = emptyList(),
     val settings: BackupSettings? = null,
+    /** User-defined app groups. Absent in backups from older versions. */
+    val groups: List<BackupGroup> = emptyList(),
+    /** User-chosen categories (package → category). */
+    val categoryOverrides: List<BackupApp> = emptyList(),
 ) {
     companion object {
         const val FORMAT_ID = "screentime-diagnostics-backup"
         const val CURRENT_VERSION = 1
     }
 }
+
+@Serializable
+data class BackupGroup(
+    val name: String,
+    val color: Int = 0,
+    val goalMinutes: Int = 0,
+    val packages: List<String> = emptyList(),
+)
 
 @Serializable
 data class BackupTrackingPeriod(val start: Long, val end: Long? = null, val backfilled: Boolean = false)
@@ -95,6 +107,7 @@ object BackupCodec {
         dataGaps = b.dataGaps.filter { it.end > it.start },
         unlocks = b.unlocks.filter { it > 0 },
         notifications = b.notifications.filter { it.packageName.isNotBlank() },
+        groups = b.groups.filter { it.name.isNotBlank() },
     )
 }
 

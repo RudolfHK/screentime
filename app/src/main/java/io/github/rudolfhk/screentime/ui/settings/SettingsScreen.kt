@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Notifications
@@ -146,6 +147,7 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
 
 /** Callbacks for the stateless settings content, so it can be rendered in screenshot tests. */
 class SettingsActions(
+    val openGroups: () -> Unit = {},
     val setInterval: (Int) -> Unit = {},
     val setGoal: (Int) -> Unit = {},
     val setRetention: (Int) -> Unit = {},
@@ -161,7 +163,7 @@ class SettingsActions(
 )
 
 @Composable
-fun SettingsScreen(permissions: PermissionState) {
+fun SettingsScreen(permissions: PermissionState, onOpenGroups: () -> Unit = {}) {
     val context = LocalContext.current
     val vm: SettingsViewModel = viewModel { SettingsViewModel(context.container) }
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -183,6 +185,7 @@ fun SettingsScreen(permissions: PermissionState) {
     val s = settings ?: return
     val date = LocalDate.now().toString()
     val actions = SettingsActions(
+        openGroups = onOpenGroups,
         setInterval = { vm.setInterval(it) },
         setGoal = { vm.setGoal(it) },
         setRetention = { vm.setRetention(it) },
@@ -283,6 +286,8 @@ fun SettingsContent(s: Settings, permissions: PermissionState, busy: Boolean, a:
                         s.retentionDays, a.setRetention, Modifier.fillMaxWidth(), compact = true,
                     )
                 }
+                Divider()
+                NavRow("App groups", "Your own groups with combined stats and daily limits", icon = Icons.Filled.Folder, onClick = a.openGroups)
                 Divider()
                 NavRow("Excluded apps", "Hidden from rankings (launcher, keyboard…)", icon = Icons.Filled.VisibilityOff, value = "${s.excludedPackages.size}", onClick = a.openExclusions)
                 Divider()

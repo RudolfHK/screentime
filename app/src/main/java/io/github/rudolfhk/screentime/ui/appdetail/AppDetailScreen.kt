@@ -1,6 +1,16 @@
 package io.github.rudolfhk.screentime.ui.appdetail
 
 import androidx.compose.foundation.layout.Arrangement
+import kotlinx.coroutines.launch
+import io.github.rudolfhk.screentime.ui.components.ControlShape
+import io.github.rudolfhk.screentime.data.CategoryOverrideEntity
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -65,8 +75,15 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class AppDetailViewModel(c: AppContainer, val packageName: String, initial: PeriodSelection) : ViewModel() {
+class AppDetailViewModel(private val c: AppContainer, val packageName: String, initial: PeriodSelection) : ViewModel() {
     val selection = MutableStateFlow(initial)
+
+    /** null = back to Android's own category. */
+    fun setCategory(category: Int?) = viewModelScope.launch {
+        val dao = c.db.usageDao()
+        if (category == null) dao.deleteCategoryOverride(packageName)
+        else dao.upsertCategoryOverride(CategoryOverrideEntity(packageName, category))
+    }
     val bundle: StateFlow<StatsBundle?> = selection
         .flatMapLatest { c.stats.stats(it, setOf(packageName), null) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
@@ -78,7 +95,7 @@ fun AppDetailScreen(packageName: String, initial: PeriodSelection, onBack: () ->
     val vm: AppDetailViewModel = viewModel(key = "app-$packageName") { AppDetailViewModel(context.container, packageName, initial) }
     val selection by vm.selection.collectAsStateWithLifecycle()
     val bundle by vm.bundle.collectAsStateWithLifecycle()
-    AppDetailContent(packageName, selection, bundle, onSelect = { vm.selection.value = it }, onBack = onBack)
+    AppDetailContent(packageName, selection, bundle, onSelect = { vm.selection.value = it }, onBack = onBack, onSetCategory = vm::setCategory)
 }
 
 @Composable
@@ -88,6 +105,7 @@ fun AppDetailContent(
     bundle: StatsBundle?,
     onSelect: (PeriodSelection) -> Unit,
     onBack: () -> Unit,
+    onSetCategory: (Int?) -> Unit = {},
 ) {
     val info = bundle?.apps?.get(packageName)
     Column(Modifier.fillMaxSize()) {
@@ -97,10 +115,20 @@ fun AppDetailContent(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(info?.label ?: packageName, color = Palette.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    AppCategories.label(info?.category ?: AppCategories.UNDEFINED).uppercase() + " · " + packageName,
-                    style = MetaStyle, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
+                Box {
+                    var menu by remember { mutableStateOf(false) }
+                    Text(
+                        AppCategories.label(info?.category ?: AppCategories.UNDEFINED).uppercase() + " ▾ · " + packageName,
+                        style = MetaStyle.copy(color = Palette.TextDim), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clickable { menu = true },
+                    )
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Palette.SurfaceHigh, shape = ControlShape) {
+                        DropdownMenuItem(text = { Text("Automatic (Android's category)") }, onClick = { onSetCategory(null); menu = false })
+                        AppCategories.all.forEach { c ->
+                            DropdownMenuItem(text = { Text(AppCategories.label(c)) }, onClick = { onSetCategory(c); menu = false })
+                        }
+                    }
+                }
             }
         }
         Column(

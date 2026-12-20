@@ -10,6 +10,13 @@ An Android app that records detailed screen time data that built-in tools summar
   - *Apps*: category mix, stacked "app usage over time" chart (tap a bar for the per-app split of that hour/day/week), and every app with its own mini-dashboard: time, change, share, trend sparkline, opens, average session, peak hour, active days and notifications; sortable by time, opens, notifications or change
   - *Patterns*: hour-of-day profile, notifications (per day, by hour, by app – including apps never opened –, share that led to opening the app), weekday × hour heatmap, weekday averages (weekdays vs. weekend), habits (first/last use, night use, median gap, longest phone-free stretch), session lengths, and goal streaks
   - *Days*: busiest/quietest day highlights and a daily log (time, unlocks, first and last use, top three apps of each day)
+- **Insights** (*Overview*): short plain-language observations about the period – e.g. "Screen time per day is 13 % lower than in the comparison period", "After 34 % of unlocks, Instagram is the first app you open", "Daily use is trending down", night use, quick checks, groups over their limit.
+- **Long-term trend** (*Overview*, 14+ days): daily totals with 7- and 30-day moving averages and the overall direction.
+- **Compare with**: the previous period (like-for-like while running), the same period last year, a custom date range, or nothing.
+- **Time-of-day filter**: restrict every number to all day, morning, work hours, evening, night or a custom window such as 22:00–06:00.
+- **App groups** (Settings → App groups, *Apps* tab): your own groups like "Social" or "Work" with combined time, share, trend and an optional daily limit; tap a group to filter all statistics by it.
+- **Category override**: tap the category under an app's name to set your own; it applies everywhere.
+- **Calendar** (*Days*): the period as a calendar (month grid, or year-style grid for long ranges) coloured by daily use, days over the goal outlined; tap a day for its session log.
 - **Session log** (Tracker → Timeline → *Session log*, or tap a day in *Days*): every screen session of a day with exact timestamps – screen on/off, unlocked or just a glance, unlock delay, notifications received, time since the previous session, and each app opened with its start time and duration.
 - **After unlocking** (*Patterns*): which app you open first after unlocking, the most common app sequences (e.g. WhatsApp → Instagram), how often you unlock without opening any app, apps per unlock and time to the first app.
 - **Background activity** (*Apps*, and per app): time apps run in the background with a foreground service (music, navigation, calls, sync), shown separately from screen time (Android 10+).
@@ -35,9 +42,9 @@ Rendered from sample data by the screenshot tests (`./gradlew :app:testDebugUnit
 | --- | --- | --- |
 | ![Apps](docs/screenshots/04_stats_apps.png) | ![App detail](docs/screenshots/07_app_detail.png) | ![Days](docs/screenshots/06_stats_days.png) |
 
-| Session log | Settings | |
+| Session log | Overview (month) | App groups |
 | --- | --- | --- |
-| ![Session log](docs/screenshots/09_session_log.png) | ![Settings](docs/screenshots/08_settings.png) | |
+| ![Session log](docs/screenshots/09_session_log.png) | ![Overview month](docs/screenshots/03b_stats_overview_month.png) | ![App groups](docs/screenshots/10_groups.png) |
 
 ## How it works (battery)
 
@@ -52,6 +59,8 @@ Open sessions are stored provisionally. The next sync re-reads from their start 
 *Tracking coverage* is the share of a period during which tracking was switched on (from the start/stop log), minus any data the system log had already discarded. It does **not** depend on how long the app itself is open: all phone use is read from Android's log on every sync. The *Data quality* panel shows a timeline of the period (on / off / lost), the last sync and how many syncs ran in the last 24 h, and a tracking log (started, stopped, history backfilled, data lost, backup imported).
 
 ### Comparisons
+
+Comparison insights use per-day rates (per tracked day), so a comparison period that was only partly tracked doesn't distort them.
 
 While a period is still running (today, this week, …) it is compared with the *same elapsed part* of the previous period, e.g. Monday–Wednesday 14:00 against last Monday–Wednesday 14:00, so a half-finished week doesn't look like a drop.
 

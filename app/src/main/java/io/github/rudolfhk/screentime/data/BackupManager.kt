@@ -10,6 +10,7 @@ import io.github.rudolfhk.screentime.core.BackupAppSession
 import io.github.rudolfhk.screentime.core.BackupBundle
 import io.github.rudolfhk.screentime.core.BackupCodec
 import io.github.rudolfhk.screentime.core.BackupGap
+import io.github.rudolfhk.screentime.core.BackupGroup
 import io.github.rudolfhk.screentime.core.BackupNotification
 import io.github.rudolfhk.screentime.core.BackupScreenSession
 import io.github.rudolfhk.screentime.core.BackupSettings
@@ -61,6 +62,11 @@ class BackupManager(
             serviceSessions = dao.allServiceSessions().map { BackupAppSession(it.packageName, it.start, it.end) },
             apps = dao.allApps().map { BackupApp(it.packageName, it.label, it.category) },
             settings = BackupSettings(s.dailyGoalMinutes, s.excludedPackages.sorted()),
+            groups = dao.allGroups().let { groups ->
+                val members = dao.allGroupMembers().groupBy({ it.groupId }, { it.packageName })
+                groups.map { BackupGroup(it.name, it.color, it.goalMinutes, members[it.id].orEmpty().sorted()) }
+            },
+            categoryOverrides = dao.allCategoryOverrides().map { BackupApp(it.packageName, "", it.category) },
         )
         val out = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("Cannot open file")
         out.bufferedWriter().use { it.write(BackupCodec.encode(bundle)) }
@@ -161,6 +167,13 @@ class BackupManager(
                 dao.importApps(b.apps.map { AppInfoEntity(it.packageName, it.label, it.category, now) })
             }
         }
+        // Groups are matched by name: existing groups keep their own definition.
+        val existing = dao.allGroups().map { it.name.lowercase() }.toSet()
+        b.groups.filter { it.name.lowercase() !in existing }.forEach { g ->
+            val id = dao.insertGroup(AppGroupEntity(name = g.name, color = g.color, goalMinutes = g.goalMinutes))
+            dao.setGroupMembers(id, g.packages.toSet())
+        }
+        dao.importCategoryOverrides(b.categoryOverrides.map { CategoryOverrideEntity(it.packageName, it.category) })
         b.settings?.let { imported ->
             val s = settings.current()
             if (s.dailyGoalMinutes == 0 && imported.dailyGoalMinutes > 0) settings.setDailyGoal(imported.dailyGoalMinutes)

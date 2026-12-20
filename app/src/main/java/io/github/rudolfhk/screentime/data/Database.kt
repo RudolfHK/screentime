@@ -56,6 +56,29 @@ data class ServiceSessionEntity(
     @ColumnInfo(name = "end_ts") val end: Long,
 )
 
+/** User-defined app group with an optional daily limit. */
+@Entity(tableName = "app_groups")
+data class AppGroupEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    /** Index into the UI's colour series. */
+    val color: Int = 0,
+    @ColumnInfo(name = "goal_minutes") val goalMinutes: Int = 0,
+)
+
+@Entity(tableName = "app_group_members", primaryKeys = ["group_id", "pkg"], indices = [Index("pkg")])
+data class AppGroupMemberEntity(
+    @ColumnInfo(name = "group_id") val groupId: Long,
+    @ColumnInfo(name = "pkg") val packageName: String,
+)
+
+/** The user's own category for an app, replacing Android's. */
+@Entity(tableName = "category_overrides")
+data class CategoryOverrideEntity(
+    @PrimaryKey @ColumnInfo(name = "pkg") val packageName: String,
+    val category: Int,
+)
+
 @Entity(tableName = "notifications", primaryKeys = ["pkg", "ts"], indices = [Index("ts")])
 data class NotificationEntity(
     @ColumnInfo(name = "pkg") val packageName: String,
@@ -131,6 +154,47 @@ interface UsageDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertUnlocks(rows: List<UnlockEntity>)
+
+    // --- app groups & category overrides ---
+
+    @Query("SELECT * FROM app_groups ORDER BY name COLLATE NOCASE")
+    fun groups(): Flow<List<AppGroupEntity>>
+
+    @Query("SELECT * FROM app_group_members")
+    fun groupMembers(): Flow<List<AppGroupMemberEntity>>
+
+    @Insert
+    suspend fun insertGroup(group: AppGroupEntity): Long
+
+    @Upsert
+    suspend fun upsertGroup(group: AppGroupEntity)
+
+    @Query("DELETE FROM app_groups WHERE id = :id") suspend fun deleteGroupRow(id: Long)
+    @Query("DELETE FROM app_group_members WHERE group_id = :id") suspend fun clearGroupMembers(id: Long)
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertGroupMembers(rows: List<AppGroupMemberEntity>)
+
+    @Transaction
+    suspend fun setGroupMembers(id: Long, packages: Set<String>) {
+        clearGroupMembers(id)
+        insertGroupMembers(packages.map { AppGroupMemberEntity(id, it) })
+    }
+
+    @Transaction
+    suspend fun deleteGroup(id: Long) {
+        clearGroupMembers(id)
+        deleteGroupRow(id)
+    }
+
+    @Query("SELECT * FROM app_groups") suspend fun allGroups(): List<AppGroupEntity>
+    @Query("SELECT * FROM app_group_members") suspend fun allGroupMembers(): List<AppGroupMemberEntity>
+
+    @Query("SELECT * FROM category_overrides")
+    fun categoryOverrides(): Flow<List<CategoryOverrideEntity>>
+
+    @Query("SELECT * FROM category_overrides") suspend fun allCategoryOverrides(): List<CategoryOverrideEntity>
+    @Upsert suspend fun upsertCategoryOverride(row: CategoryOverrideEntity)
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun importCategoryOverrides(rows: List<CategoryOverrideEntity>)
+    @Query("DELETE FROM category_overrides WHERE pkg = :pkg") suspend fun deleteCategoryOverride(pkg: String)
 
     @Upsert
     suspend fun upsertServiceSessions(rows: List<ServiceSessionEntity>)
@@ -282,11 +346,11 @@ interface UsageDao {
     entities = [
         ScreenSessionEntity::class, UnlockEntity::class, AppSessionEntity::class, NotificationEntity::class,
         AppInfoEntity::class, TrackingPeriodEntity::class, DataGapEntity::class, TrackingLogEntity::class,
-        ServiceSessionEntity::class,
+        ServiceSessionEntity::class, AppGroupEntity::class, AppGroupMemberEntity::class, CategoryOverrideEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun usageDao(): UsageDao

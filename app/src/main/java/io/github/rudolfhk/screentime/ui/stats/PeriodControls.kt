@@ -106,40 +106,61 @@ fun PeriodControls(
     }
 
     if (showPicker) {
-        val state = rememberDateRangePickerState(
-            initialSelectedStartDateMillis = selection.customStart?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli(),
-            initialSelectedEndDateMillis = selection.customEnd?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli(),
-        )
-        DatePickerDialog(
-            onDismissRequest = { showPicker = false },
-            confirmButton = {
-                TextButton(
-                    enabled = state.selectedStartDateMillis != null,
-                    onClick = {
-                        val s = state.selectedStartDateMillis?.let { utcDate(it) }
-                        val e = state.selectedEndDateMillis?.let { utcDate(it) } ?: s
-                        if (s != null) onSelect(PeriodSelection(RangeKind.CUSTOM, s, s, e))
-                        showPicker = false
-                    },
-                ) { Text("APPLY", color = Palette.Accent) }
+        DateRangeDialog(
+            title = "Select range",
+            initialStart = selection.customStart,
+            initialEnd = selection.customEnd,
+            onDismiss = { showPicker = false },
+            onApply = { start, end ->
+                onSelect(PeriodSelection(RangeKind.CUSTOM, start, start, end))
+                showPicker = false
             },
-            dismissButton = { TextButton(onClick = { showPicker = false }) { Text("CANCEL", color = Palette.TextDim) } },
-            shape = ControlShape,
-            colors = DatePickerDefaults.colors(containerColor = Palette.Surface),
-        ) {
-            DateRangePicker(
-                state = state,
-                modifier = Modifier.fillMaxWidth().height(520.dp),
-                title = { Text("Select range", modifier = Modifier.padding(start = 24.dp, top = 16.dp), color = Palette.TextDim) },
-                colors = DatePickerDefaults.colors(
-                    containerColor = Palette.Surface,
-                    selectedDayContainerColor = Palette.Accent,
-                    selectedDayContentColor = Palette.Bg,
-                    dayInSelectionRangeContainerColor = Palette.AccentDim,
-                    todayDateBorderColor = Palette.Accent,
-                ),
-            )
-        }
+        )
+    }
+}
+
+/** Material date-range picker in the app's style. Returns local dates (end inclusive). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DateRangeDialog(
+    title: String,
+    initialStart: LocalDate?,
+    initialEnd: LocalDate?,
+    onDismiss: () -> Unit,
+    onApply: (LocalDate, LocalDate) -> Unit,
+) {
+    val state = rememberDateRangePickerState(
+        initialSelectedStartDateMillis = initialStart?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli(),
+        initialSelectedEndDateMillis = initialEnd?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli(),
+    )
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                enabled = state.selectedStartDateMillis != null,
+                onClick = {
+                    val s = state.selectedStartDateMillis?.let { utcDate(it) }
+                    val e = state.selectedEndDateMillis?.let { utcDate(it) } ?: s
+                    if (s != null && e != null) onApply(s, e)
+                },
+            ) { Text("APPLY", color = Palette.Accent) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("CANCEL", color = Palette.TextDim) } },
+        shape = ControlShape,
+        colors = DatePickerDefaults.colors(containerColor = Palette.Surface),
+    ) {
+        DateRangePicker(
+            state = state,
+            modifier = Modifier.fillMaxWidth().height(520.dp),
+            title = { Text(title, modifier = Modifier.padding(start = 24.dp, top = 16.dp), color = Palette.TextDim) },
+            colors = DatePickerDefaults.colors(
+                containerColor = Palette.Surface,
+                selectedDayContainerColor = Palette.Accent,
+                selectedDayContentColor = Palette.Bg,
+                dayInSelectionRangeContainerColor = Palette.AccentDim,
+                todayDateBorderColor = Palette.Accent,
+            ),
+        )
     }
 }
 

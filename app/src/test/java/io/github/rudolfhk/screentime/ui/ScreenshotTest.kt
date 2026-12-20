@@ -11,6 +11,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.rudolfhk.screentime.core.PeriodSelection
 import io.github.rudolfhk.screentime.core.RangeKind
 import io.github.rudolfhk.screentime.ui.appdetail.AppDetailContent
+import io.github.rudolfhk.screentime.ui.groups.GroupsContent
 import io.github.rudolfhk.screentime.ui.sessions.SessionLogContent
 import io.github.rudolfhk.screentime.ui.settings.SettingsActions
 import io.github.rudolfhk.screentime.ui.settings.SettingsContent
@@ -96,6 +97,12 @@ class ScreenshotTest {
     @Test fun sessionLog() = shot("09_session_log") {
         val day = SampleData.today.minusDays(1)
         SessionLogContent(day, SampleData.bundle(PeriodSelection(RangeKind.DAY, day)), onDay = {}, onBack = {}, onOpenApp = {})
+    }
+
+    @Test fun statsOverviewMonth() = stats("03b_stats_overview_month", StatsSection.OVERVIEW, PeriodSelection(RangeKind.MONTH, SampleData.today))
+
+    @Test fun groups() = shot("10_groups") {
+        GroupsContent(SampleData.groups, SampleData.appInfo, onBack = {}, onNew = {}, onEdit = {}, onEditApps = {}, onDelete = {})
     }
 
     @Test fun settings() = shot("08_settings") {
