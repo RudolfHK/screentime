@@ -301,6 +301,10 @@ interface UsageDao {
     @Query("SELECT pkg FROM apps")
     suspend fun resolvedPackages(): List<String>
 
+    /** Apps known only from background activity or notifications (they need a label too). */
+    @Query("SELECT DISTINCT pkg FROM service_sessions UNION SELECT DISTINCT pkg FROM notifications")
+    suspend fun nonForegroundPackages(): List<String>
+
     // --- full dumps for export ---
 
     @Query("SELECT * FROM screen_sessions ORDER BY start_ts") suspend fun allScreenSessions(): List<ScreenSessionEntity>

@@ -69,6 +69,8 @@ val Gutter = 16.dp
 // ---------------------------------------------------------------------------------------------
 
 /** Screen title bar: title, optional subtitle and trailing actions. */
+// Title / label first reads best at the many positional call sites.
+@Suppress("ModifierParameter")
 @Composable
 fun ScreenHeader(
     title: String,
@@ -91,6 +93,8 @@ fun ScreenHeader(
 }
 
 /** Bordered container with an accent-ticked header. */
+// Title / label first reads best at the many positional call sites.
+@Suppress("ModifierParameter")
 @Composable
 fun Panel(
     title: String? = null,
@@ -355,6 +359,8 @@ fun PrimaryButton(
 }
 
 /** Tappable list row with chevron (settings, navigation). */
+// Title / label first reads best at the many positional call sites.
+@Suppress("ModifierParameter")
 @Composable
 fun NavRow(
     label: String,

@@ -18,9 +18,9 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="SCREEN TIME · TODAY"
+            android:text="@string/widget_title"
             android:textColor="@color/text_secondary"
-            android:textSize="10sp"
+            android:textSize="11sp"
             android:letterSpacing="0.12" />
 
         <TextView
@@ -29,7 +29,7 @@
             android:layout_height="wrap_content"
             android:fontFamily="monospace"
             android:textColor="@color/accent"
-            android:textSize="10sp" />
+            android:textSize="11sp" />
     </LinearLayout>
 
     <LinearLayout
@@ -44,7 +44,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:fontFamily="monospace"
-            android:text="--"
+            android:text="@string/widget_placeholder"
             android:textColor="@color/text_primary"
             android:textSize="26sp"
             android:textStyle="bold" />

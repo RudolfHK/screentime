@@ -89,6 +89,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import kotlin.coroutines.cancellation.CancellationException
 
 class SettingsViewModel(private val c: AppContainer) : ViewModel() {
     val settings: StateFlow<Settings?> = c.settings.settings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
@@ -110,20 +111,15 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
     fun setCountNotifications(on: Boolean) = viewModelScope.launch { c.settings.setCountNotifications(on) }
     fun setAppLock(on: Boolean) = viewModelScope.launch { c.settings.setAppLock(on) }
 
-    /** Apps seen in usage data plus launchable apps on the device, for the exclusion picker. */
-    suspend fun pickerApps(): List<AppInfoEntity> = withContext(Dispatchers.IO) {
-        val known = c.db.usageDao().apps().first().associateBy { it.packageName }.toMutableMap()
-        val now = System.currentTimeMillis()
-        (c.appInfo.launchablePackages() + c.settings.current().excludedPackages).forEach { pkg ->
-            if (pkg !in known) known[pkg] = c.appInfo.resolve(pkg, now) ?: c.appInfo.fallback(pkg, now)
-        }
-        known.values.toList()
-    }
+    /** Apps for the exclusion picker, including already excluded ones that aren't installed. */
+    suspend fun pickerApps(): List<AppInfoEntity> = c.pickableApps(c.settings.current().excludedPackages)
 
     private fun runTask(label: String, block: suspend () -> String) = viewModelScope.launch {
         _busy.value = true
         _message.value = try {
             block()
+        } catch (e: CancellationException) {
+            throw e // screen left: nothing to report
         } catch (e: BackupFormatException) {
             "$label failed: ${e.message}"
         } catch (e: Exception) {

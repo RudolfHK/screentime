@@ -25,6 +25,8 @@ object SessionBuilder {
         val nextQueryFrom: Long,
         /** Timestamp of the earliest event seen, or null if none. */
         val firstEventAt: Long?,
+        /** The events contained activity-stopped events. */
+        val stopEventsSeen: Boolean = false,
     )
 
     private class OpenApp(val start: Long) {
@@ -38,10 +40,13 @@ object SessionBuilder {
      * @param events events in any order; they are sorted by timestamp (stable).
      * @param clipFrom nothing before this instant is reported (start of the tracking period).
      * @param until the instant the log was read up to; open sessions end here provisionally.
+     * @param stopEventsKnown the device is known to report activity-stopped events. Otherwise this
+     *   is detected from [events]; a window that happens to contain none would fall back to the
+     *   older rules and could end the same session differently than the previous sync did.
      */
-    fun build(events: List<RawEvent>, clipFrom: Long, until: Long): BuildResult {
+    fun build(events: List<RawEvent>, clipFrom: Long, until: Long, stopEventsKnown: Boolean = false): BuildResult {
         val sorted = events.filter { it.timestamp <= until }.sortedBy { it.timestamp }
-        val stopsReported = sorted.any { it.type == EventType.APP_STOPPED }
+        val stopsReported = stopEventsKnown || sorted.any { it.type == EventType.APP_STOPPED }
 
         val screens = ArrayList<ScreenSession>()
         val apps = ArrayList<AppSession>()
@@ -158,6 +163,7 @@ object SessionBuilder {
             unlocks = unlocks.filter { it >= clipFrom },
             nextQueryFrom = nextQueryFrom,
             firstEventAt = sorted.firstOrNull()?.timestamp,
+            stopEventsSeen = stopsReported,
         )
     }
 

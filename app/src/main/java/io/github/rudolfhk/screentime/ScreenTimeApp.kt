@@ -3,6 +3,7 @@ package io.github.rudolfhk.screentime
 import android.app.Application
 import android.content.Context
 import io.github.rudolfhk.screentime.data.AppDatabase
+import io.github.rudolfhk.screentime.data.AppInfoEntity
 import io.github.rudolfhk.screentime.data.BackupManager
 import io.github.rudolfhk.screentime.data.SettingsStore
 import io.github.rudolfhk.screentime.data.StatsRepository
@@ -12,6 +13,9 @@ import io.github.rudolfhk.screentime.tracking.UsageEventSource
 import io.github.rudolfhk.screentime.tracking.Permissions
 import io.github.rudolfhk.screentime.tracking.WorkManagerScheduling
 import io.github.rudolfhk.screentime.widget.WidgetUpdater
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 
 class ScreenTimeApp : Application() {
     lateinit var container: AppContainer
@@ -44,6 +48,16 @@ class AppContainer(context: Context) {
         )
     }
     val backup: BackupManager by lazy { BackupManager(app, db, settings, stats) }
+
+    /** Apps to offer in pickers: those seen in usage data, launchable apps on the device, and [extra]. */
+    suspend fun pickableApps(extra: Set<String> = emptySet()): List<AppInfoEntity> = withContext(Dispatchers.IO) {
+        val known = db.usageDao().apps().first().associateBy { it.packageName }.toMutableMap()
+        val now = System.currentTimeMillis()
+        (appInfo.launchablePackages() + extra).forEach { pkg ->
+            if (pkg !in known) known[pkg] = appInfo.resolve(pkg, now) ?: appInfo.fallback(pkg, now)
+        }
+        known.values.toList()
+    }
 }
 
 val Context.container: AppContainer get() = (applicationContext as ScreenTimeApp).container

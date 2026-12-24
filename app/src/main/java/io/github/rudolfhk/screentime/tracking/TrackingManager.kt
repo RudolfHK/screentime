@@ -106,7 +106,7 @@ class TrackingManager(
         val now = clock()
         val queryFrom = s.queryFrom
         val events = source.read(queryFrom, now)
-        val built = SessionBuilder.build(events, clipFrom = s.clipFrom, until = now)
+        val built = SessionBuilder.build(events, clipFrom = s.clipFrom, until = now, stopEventsKnown = s.stopEventsSeen)
         var clipFrom = s.clipFrom
 
         if (s.backfillPending) {
@@ -145,10 +145,15 @@ class TrackingManager(
             dao.insertLog(TrackingLogEntity(ts = now, type = LogType.SYNC, value = events.size.toLong(), detail = trigger))
         }
         // Never re-read more than MAX_REREAD_MS: protects against a session that never closes.
-        settings.recordSync(queryFrom = maxOf(built.nextQueryFrom, now - MAX_REREAD_MS), at = now)
-        settings.saveServiceState(cursor = now, open = services.open)
+        settings.recordSync(
+            queryFrom = maxOf(built.nextQueryFrom, now - MAX_REREAD_MS),
+            at = now,
+            serviceCursor = now,
+            openServices = services.open,
+            stopEventsSeen = built.stopEventsSeen,
+        )
 
-        resolveNewApps(now)
+        resolveNewApps(now, built.appSessions.map { it.packageName } + services.sessions.map { it.packageName })
         dao.pruneSyncLog(now - SYNC_LOG_KEEP_MS)
         if (s.retentionDays > 0) dao.prune(now - s.retentionDays * DAY_MS)
         return SyncResult.Ok(events.size)
@@ -173,9 +178,13 @@ class TrackingManager(
         settings.markPeriodRepairDone()
     }
 
-    private suspend fun resolveNewApps(now: Long) {
+    /**
+     * Resolves names and categories of apps seen for the first time: those used in this sync plus
+     * apps known only from background activity or notifications. Avoids scanning all app sessions.
+     */
+    private suspend fun resolveNewApps(now: Long, seenNow: List<String>) {
         val known = dao.resolvedPackages().toHashSet()
-        val fresh = dao.knownPackages().filter { it !in known }
+        val fresh = (seenNow + dao.nonForegroundPackages()).filter { it !in known }.distinct()
         if (fresh.isNotEmpty()) dao.upsertApps(fresh.map { appInfo.resolve(it, now) ?: appInfo.fallback(it, now) })
     }
 
@@ -183,7 +192,7 @@ class TrackingManager(
     suspend fun refreshAppInfo() = withContext(Dispatchers.IO) {
         val now = clock()
         // Only apps installed here are refreshed; imported labels of others are kept.
-        dao.upsertApps(dao.knownPackages().mapNotNull { appInfo.resolve(it, now) })
+        dao.upsertApps((dao.knownPackages() + dao.nonForegroundPackages()).distinct().mapNotNull { appInfo.resolve(it, now) })
     }
 
     suspend fun logImport(records: Int) = withContext(Dispatchers.IO) {

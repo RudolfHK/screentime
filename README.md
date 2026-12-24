@@ -68,19 +68,37 @@ While a period is still running (today, this week, …) it is compared with the 
 
 | Module | Contents |
 | --- | --- |
-| `core/` | Pure Kotlin/JVM: `SessionBuilder` (events → sessions), `StatsCalculator`, `TimeRanges`, `BackupCodec`. Fully unit-tested. |
+| `core/` | Pure Kotlin/JVM: `SessionBuilder` (events → sessions), `StatsCalculator`, `Insights`, `TimeWindow`, `TimeRanges`, `BackupCodec`. Fully unit-tested. |
 | `app/` | Android: Room DB, `TrackingManager` + `SyncWorker`, `NotificationCounterService`, widget, Compose UI. |
 
-## Build
+## Build & test
 
 Requirements: JDK 17+ and the Android SDK (API 35).
 
 ```bash
-./gradlew :core:test            # unit tests
-./gradlew :app:assembleDebug    # app/build/outputs/apk/debug/app-debug.apk
+./gradlew :core:test               # pure-Kotlin logic: sessions, stats, insights, backup format
+./gradlew :app:testDebugUnitTest   # Robolectric: sync pipeline, repository, migrations, backup, screenshots
+./gradlew :app:lintDebug           # Android lint (CI fails on errors)
+./gradlew :app:assembleDebug       # app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The CI workflow (`.github/workflows/android.yml`) runs the tests, builds the debug and release APKs and uploads them as artifacts.
+The screenshot tests render every screen from sample data into `app/build/outputs/roborazzi/`.
+The CI workflow (`.github/workflows/android.yml`) runs all of the above, builds debug and release APKs and uploads APKs, screenshots and reports as artifacts.
+
+### Where things live
+
+| Area | Files |
+| --- | --- |
+| Events → sessions, background services | `core/…/SessionBuilder.kt` |
+| All statistics, unlock behaviour, groups | `core/…/StatsCalculator.kt` |
+| Insights and trend maths | `core/…/Insights.kt` |
+| Time-of-day windows | `core/…/TimeWindow.kt` |
+| Sync, backfill, tracking log | `app/…/tracking/TrackingManager.kt` |
+| Database (Room, schema in `app/schemas/`) | `app/…/data/Database.kt` |
+| Statistics for a screen (filters, comparisons) | `app/…/data/StatsRepository.kt` |
+| Statistics panels, one file per tab | `app/…/ui/stats/*Panels.kt` |
+
+Schema changes: bump the database version, add an `AutoMigration` (or a manual migration) and a case in `MigrationTest`.
 
 ## Permissions
 

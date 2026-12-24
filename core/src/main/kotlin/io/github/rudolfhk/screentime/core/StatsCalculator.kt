@@ -207,6 +207,8 @@ data class Insights(
     /** Consecutive tracked days at or under the goal, ending with the most recent complete day. */
     val currentGoalStreak: Int = 0,
     val bestGoalStreak: Int = 0,
+    /** Days of [Stats.days] that are over (all but a still-running today). They come first. */
+    val completeDays: Int = 0,
 )
 
 object StatsCalculator {
@@ -496,6 +498,7 @@ object StatsCalculator {
             if (i < days.size) TimeRanges.startOfDay(days[i].date, q.zone)
             else TimeRanges.startOfDay(days.last().date.plusDays(1), q.zone)
         }
+        val completeDays = days.count { TimeRanges.dayRange(it.date, q.zone).end <= q.now }
         val byPkg = input.appSessions.filter { it.packageName !in q.excluded && it.end > r.start && it.start < r.end }
             .groupBy { it.packageName }
         return q.groups.map { g ->
@@ -512,7 +515,8 @@ object StatsCalculator {
                 launches = sessions.count { it.start in r },
                 buckets = buckets,
                 daily = daily,
-                avgPerDay = if (daily.isNotEmpty()) daily.sum() / daily.size else 0,
+                // Finished days only: today's partial total would make the group look under its limit.
+                avgPerDay = daily.take(completeDays).let { if (it.isNotEmpty()) it.sum() / it.size else if (daily.isNotEmpty()) daily.sum() / daily.size else 0 },
                 daysOverGoal = if (g.goalMs > 0) daily.count { it > g.goalMs } else 0,
                 activeApps = sessions.map { it.packageName }.distinct().size,
             )
@@ -554,11 +558,13 @@ object StatsCalculator {
         filtered: Boolean,
     ): Insights {
         val complete = days.filter { TimeRanges.dayRange(it.date, q.zone).end <= q.now }
+        // Averages use finished days only: today's partial total would drag its weekday down.
+        val basis = complete.ifEmpty { days }
         val byWeekday = Array(7) { ArrayList<Long>() }
-        days.forEach { byWeekday[it.date.dayOfWeek.value - 1] += it.screenTime }
+        basis.forEach { byWeekday[it.date.dayOfWeek.value - 1] += it.screenTime }
         val weekdayAverages = LongArray(7) { i -> byWeekday[i].takeIf { it.isNotEmpty() }?.average()?.toLong() ?: 0 }
-        val weekdays = days.filter { it.date.dayOfWeek.value <= 5 }.map { it.screenTime }
-        val weekend = days.filter { it.date.dayOfWeek.value > 5 }.map { it.screenTime }
+        val weekdays = basis.filter { it.date.dayOfWeek.value <= 5 }.map { it.screenTime }
+        val weekend = basis.filter { it.date.dayOfWeek.value > 5 }.map { it.screenTime }
 
         var current = 0
         var best = 0
@@ -586,6 +592,7 @@ object StatsCalculator {
             peakHour = hourly.indices.maxByOrNull { hourly[it] }?.takeIf { hourly[it] > 0 },
             currentGoalStreak = current,
             bestGoalStreak = best,
+            completeDays = complete.size,
         )
     }
 

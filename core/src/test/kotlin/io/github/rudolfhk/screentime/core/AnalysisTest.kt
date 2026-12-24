@@ -108,4 +108,17 @@ class AnalysisTest {
         assertTrue(insights.size <= 6)
         assertEquals(insights.sortedByDescending { it.priority }, insights)
     }
+
+    @Test
+    fun `a still running today does not drag averages down`() {
+        // Mon..Wed 2h each; "now" is Wednesday 09:00 with only 10 minutes so far.
+        val screens = (0 until 2).map { i -> ScreenSession(d0 + i * d + 9 * h, d0 + i * d + 11 * h, d0 + i * d + 9 * h) } +
+            ScreenSession(d0 + 2 * d + 8 * h, d0 + 2 * d + 8 * h + 10 * m, d0 + 2 * d + 8 * h)
+        val week = TimeRanges.resolve(PeriodSelection(RangeKind.WEEK, day), zone, 0, d0 + 2 * d + 9 * h)
+        val s = StatsCalculator.calculate(input(screens), StatsQuery(week, zone, d0 + 2 * d + 9 * h))
+        assertEquals(2, s.insights.completeDays)
+        assertEquals(3, s.days.size)
+        assertEquals(2 * h, s.insights.weekdayAvg)
+        assertEquals(0L, s.insights.weekdayAverages[2]) // Wednesday not finished: no average yet
+    }
 }

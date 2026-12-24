@@ -24,6 +24,11 @@ class BackupCodecTest {
             categoryOverrides = listOf(BackupApp("a.b", "", 7)),
         )
         assertEquals(b, BackupCodec.decode(BackupCodec.encode(b)))
+        // Streaming variants produce and accept the same format.
+        val out = java.io.ByteArrayOutputStream()
+        BackupCodec.encodeTo(b, out)
+        assertEquals(BackupCodec.encode(b), out.toString(Charsets.UTF_8.name()))
+        assertEquals(b, BackupCodec.decodeFrom(out.toByteArray().inputStream()))
     }
 
     @Test

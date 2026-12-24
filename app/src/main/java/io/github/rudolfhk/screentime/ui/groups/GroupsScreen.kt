@@ -89,15 +89,7 @@ class GroupsViewModel(private val c: AppContainer) : ViewModel() {
 
     fun delete(id: Long) = viewModelScope.launch { dao.deleteGroup(id) }
 
-    /** Apps seen in usage data plus launchable apps on the device. */
-    suspend fun pickerApps(): List<AppInfoEntity> = withContext(Dispatchers.IO) {
-        val known = dao.apps().first().associateBy { it.packageName }.toMutableMap()
-        val now = System.currentTimeMillis()
-        c.appInfo.launchablePackages().forEach { pkg ->
-            if (pkg !in known) known[pkg] = c.appInfo.resolve(pkg, now) ?: c.appInfo.fallback(pkg, now)
-        }
-        known.values.toList()
-    }
+    suspend fun pickerApps(): List<AppInfoEntity> = c.pickableApps()
 }
 
 @Composable

@@ -239,4 +239,16 @@ class SessionBuilderTest {
         )
         assertEquals(listOf(ScreenSession(0, 100, 5)), r.screenSessions)
     }
+
+    @Test
+    fun `known stop events keep paused apps open in windows without stop events`() {
+        // Window with no STOPPED event at all: pause, then screen off a second later.
+        val events = listOf(
+            ev(SCREEN_ON, 0), ev(UNLOCK, 10), act(APP_RESUMED, 100, "video", "Player"),
+            act(APP_PAUSED, 500, "video", "Player"), ev(SCREEN_OFF, 30_000),
+        )
+        assertEquals(500L, SessionBuilder.build(events, 0, 40_000).appSessions.single().end)
+        // On a device known to report stops, the paused (still visible) app ran until the screen went off.
+        assertEquals(30_000L, SessionBuilder.build(events, 0, 40_000, stopEventsKnown = true).appSessions.single().end)
+    }
 }

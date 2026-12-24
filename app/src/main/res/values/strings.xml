@@ -3,5 +3,7 @@
     <string name="app_name">Screentime Diagnostics</string>
     <string name="notification_service_label">Screentime notification counter</string>
     <string name="widget_label">Screen time today</string>
+    <string name="widget_title">SCREEN TIME · TODAY</string>
+    <string name="widget_placeholder">--</string>
     <string name="widget_description">Today\'s screen time, unlocks and goal progress</string>
 </resources>

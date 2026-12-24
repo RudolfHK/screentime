@@ -154,7 +154,8 @@ object InsightGenerator {
         if (night >= 0.1) out += Insight(InsightKind.BAD, "${pct(night)} of the use happens at night (23:00 – 05:00).", 60)
 
         // 8. Trend within the period.
-        Trend.relativeChange(stats.days.map { if (stats.filtered) it.appTime else it.screenTime })?.let { ch ->
+        // Finished days only: today's partial total would always tilt the line downwards.
+        Trend.relativeChange(stats.days.take(i.completeDays).map { if (stats.filtered) it.appTime else it.screenTime })?.let { ch ->
             if (abs(ch) >= 0.15) {
                 out += Insight(
                     if (ch < 0) InsightKind.GOOD else InsightKind.BAD,

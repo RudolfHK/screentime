@@ -64,8 +64,10 @@ fun InsightsPanel(insights: List<Insight>) {
 /** Daily totals with 7- and 30-day moving averages: habits through day-to-day noise. */
 @Composable
 fun LongTermTrendPanel(stats: Stats) {
-    if (stats.days.size < 14) return
-    val daily = stats.days.map { if (stats.filtered) it.appTime else it.screenTime }
+    // Finished days only: a still-running today would end every line with a dip.
+    val days = stats.days.take(stats.insights.completeDays)
+    if (days.size < 14) return
+    val daily = days.map { if (stats.filtered) it.appTime else it.screenTime }
     val ma7 = Trend.movingAverage(daily, 7)
     val ma30 = Trend.movingAverage(daily, 30)
     val change = Trend.relativeChange(daily)
@@ -81,7 +83,7 @@ fun LongTermTrendPanel(stats: Stats) {
             }
         },
     ) {
-        TrendLineChart(daily, ma7, ma30, stats.days.map { df.format(it.date) }, Format::duration)
+        TrendLineChart(daily, ma7, ma30, days.map { df.format(it.date) }, Format::duration)
         Spacer(Modifier.height(10.dp))
         Divider()
         Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {

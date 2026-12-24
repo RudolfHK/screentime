@@ -23,8 +23,10 @@ import io.github.rudolfhk.screentime.core.TimeRanges
 import io.github.rudolfhk.screentime.core.TrackingPeriod
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -106,7 +108,7 @@ class StatsRepository(private val db: AppDatabase, private val settingsStore: Se
     fun stats(selection: PeriodSelection, packages: Set<String>?, category: Int?): Flow<StatsBundle> =
         stats(StatsRequest(selection, packages, category))
 
-    @OptIn(ExperimentalCoroutinesApi::class)
+    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
     fun stats(request: StatsRequest): Flow<StatsBundle> =
         combine(settingsStore.settings, dao.firstTrackedAt(), groups) { s, first, g -> Config(s.dailyGoalMinutes, s.excludedPackages, first, s, g) }
             .distinctUntilChanged { a, b ->
@@ -122,7 +124,11 @@ class StatsRepository(private val db: AppDatabase, private val settingsStore: Se
                 val (compareRange, partial) = compareRange(request, range, cfg.firstTrackedAt ?: now, zone, now)
                 val packages = request.groupId?.let { id -> cfg.groups.firstOrNull { it.id == id }?.packages } ?: request.packages
                 val compareFlow = compareRange?.let { inputFlow(it.start, it.end) } ?: flowOf(null)
-                combine(inputFlow(range.start, range.end), compareFlow, dao.log(now - LOG_SYNC_WINDOW_MS)) { data, cmp, log ->
+                combine(inputFlow(range.start, range.end), compareFlow, dao.log(now - LOG_SYNC_WINDOW_MS)) { data, cmp, log -> Triple(data, cmp, log) }
+                    // A sync writes several tables in one transaction and each table's query re-emits
+                    // separately: wait for them to settle so the statistics are computed once per change.
+                    .debounce(SETTLE_MS)
+                    .map { (data, cmp, log) ->
                     val (raw, apps) = data
                     val window = request.window?.takeIf { !it.allDay }
                     val input = window?.let { TimeWindowFilter.apply(raw, it, range, zone) } ?: raw
@@ -247,6 +253,7 @@ class StatsRepository(private val db: AppDatabase, private val settingsStore: Se
 
     companion object {
         private const val LOG_SYNC_WINDOW_MS = 30 * 86_400_000L
+        private const val SETTLE_MS = 120L
     }
 
     private data class Raw<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)

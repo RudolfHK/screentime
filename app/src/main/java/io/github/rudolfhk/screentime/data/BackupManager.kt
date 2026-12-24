@@ -69,7 +69,7 @@ class BackupManager(
             categoryOverrides = dao.allCategoryOverrides().map { BackupApp(it.packageName, "", it.category) },
         )
         val out = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("Cannot open file")
-        out.bufferedWriter().use { it.write(BackupCodec.encode(bundle)) }
+        out.buffered().use { BackupCodec.encodeTo(bundle, it) }
         bundle.screenSessions.size + bundle.appSessions.size + bundle.unlocks.size + bundle.notifications.size
     }
 
@@ -87,11 +87,12 @@ class BackupManager(
 
         val out = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("Cannot open file")
         ZipOutputStream(out.buffered()).use { zip ->
-            fun entry(name: String, block: (StringBuilder) -> Unit) {
+            // Rows are written straight into the archive instead of building each file as one string.
+            val writer = zip.writer(Charsets.UTF_8)
+            fun entry(name: String, block: (Appendable) -> Unit) {
                 zip.putNextEntry(ZipEntry(name))
-                val sb = StringBuilder()
-                block(sb)
-                zip.write(sb.toString().toByteArray(Charsets.UTF_8))
+                block(writer)
+                writer.flush()
                 zip.closeEntry()
             }
             entry("daily_summary.csv") { sb ->
@@ -134,7 +135,7 @@ class BackupManager(
                     sb.append(Csv.row(it.packageName, apps[it.packageName]?.label, t(it.start), t(it.end), (it.end - it.start) / 1000))
                 }
             }
-                        entry("unlocks.csv") { sb ->
+            entry("unlocks.csv") { sb ->
                 sb.append(Csv.row("unlocked_at"))
                 unlocks.forEach { sb.append(Csv.row(t(it))) }
             }
@@ -147,9 +148,8 @@ class BackupManager(
 
     /** Merges a backup into the local database. Existing rows always win (dedupe by natural key). */
     suspend fun import(uri: Uri): ImportSummary = withContext(Dispatchers.IO) {
-        val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        val b = context.contentResolver.openInputStream(uri)?.buffered()?.use { BackupCodec.decodeFrom(it) }
             ?: throw IOException("Cannot read file")
-        val b = BackupCodec.decode(text)
         val now = System.currentTimeMillis()
         val summary = db.withTransaction {
             ImportSummary(

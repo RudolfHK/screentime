@@ -3,7 +3,12 @@ package io.github.rudolfhk.screentime.core
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
+import kotlinx.serialization.json.encodeToStream
+import java.io.InputStream
+import java.io.OutputStream
 
 /**
  * Versioned, self-describing backup format. Bump [CURRENT_VERSION] on incompatible changes and
@@ -83,9 +88,19 @@ object BackupCodec {
 
     fun encode(bundle: BackupBundle): String = json.encodeToString(BackupBundle.serializer(), bundle)
 
-    fun decode(text: String): BackupBundle {
+    /** Writes straight to [out] without building the whole document as one string first. */
+    @OptIn(ExperimentalSerializationApi::class)
+    fun encodeTo(bundle: BackupBundle, out: OutputStream) = json.encodeToStream(BackupBundle.serializer(), bundle, out)
+
+    fun decode(text: String): BackupBundle = validate { json.decodeFromString(BackupBundle.serializer(), text) }
+
+    /** Reads straight from [input] without loading the whole file as one string first. */
+    @OptIn(ExperimentalSerializationApi::class)
+    fun decodeFrom(input: InputStream): BackupBundle = validate { json.decodeFromStream(BackupBundle.serializer(), input) }
+
+    private inline fun validate(read: () -> BackupBundle): BackupBundle {
         val bundle = try {
-            json.decodeFromString(BackupBundle.serializer(), text)
+            read()
         } catch (e: SerializationException) {
             throw BackupFormatException("Not a valid backup file", e)
         } catch (e: IllegalArgumentException) {

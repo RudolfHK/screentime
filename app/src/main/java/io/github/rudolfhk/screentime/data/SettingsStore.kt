@@ -41,6 +41,8 @@ data class Settings(
     val serviceCursor: Long = 0,
     /** Foreground services running at [serviceCursor]. */
     val openServices: List<ServiceTracker.Open> = emptyList(),
+    /** This device has been seen to report activity-stopped events (Android 10+). */
+    val stopEventsSeen: Boolean = false,
 )
 
 class SettingsStore(private val context: Context) {
@@ -62,6 +64,7 @@ class SettingsStore(private val context: Context) {
         val periodRepairDone = booleanPreferencesKey("period_repair_done")
         val serviceCursor = longPreferencesKey("service_cursor")
         val openServices = stringSetPreferencesKey("open_services")
+        val stopEventsSeen = booleanPreferencesKey("stop_events_seen")
     }
 
     val settings: Flow<Settings> = context.dataStore.data.map { p ->
@@ -82,6 +85,7 @@ class SettingsStore(private val context: Context) {
             periodRepairDone = p[Keys.periodRepairDone] ?: false,
             serviceCursor = p[Keys.serviceCursor] ?: 0,
             openServices = p[Keys.openServices].orEmpty().mapNotNull(::decodeService),
+            stopEventsSeen = p[Keys.stopEventsSeen] ?: false,
         )
     }
 
@@ -103,10 +107,6 @@ class SettingsStore(private val context: Context) {
     /** Test hook: forget all settings. */
     internal suspend fun resetForTest() = context.dataStore.edit { it.clear() }
 
-    suspend fun saveServiceState(cursor: Long, open: List<ServiceTracker.Open>) = context.dataStore.edit {
-        it[Keys.serviceCursor] = cursor
-        it[Keys.openServices] = open.map(::encodeService).toSet()
-    }
 
     suspend fun finishBackfill() = context.dataStore.edit { it[Keys.backfillPending] = false }
     suspend fun markPeriodRepairDone() = context.dataStore.edit { it[Keys.periodRepairDone] = true }
@@ -116,9 +116,19 @@ class SettingsStore(private val context: Context) {
         it.remove(Keys.openServices)
     }
 
-    suspend fun recordSync(queryFrom: Long, at: Long) = context.dataStore.edit {
+    /** Everything a sync stores, in one write. */
+    suspend fun recordSync(
+        queryFrom: Long,
+        at: Long,
+        serviceCursor: Long,
+        openServices: List<ServiceTracker.Open>,
+        stopEventsSeen: Boolean,
+    ) = context.dataStore.edit {
         it[Keys.queryFrom] = queryFrom
         it[Keys.lastSyncAt] = at
+        it[Keys.serviceCursor] = serviceCursor
+        it[Keys.openServices] = openServices.map(::encodeService).toSet()
+        if (stopEventsSeen) it[Keys.stopEventsSeen] = true
     }
 
     suspend fun setClipFrom(value: Long) = context.dataStore.edit { it[Keys.clipFrom] = value }
